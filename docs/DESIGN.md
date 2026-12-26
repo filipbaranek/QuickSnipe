@@ -61,6 +61,9 @@ QuickSnipe/
 │  ├─ core/                          shop-agnostic, no chrome.* where possible (→ unit-testable)
 │  │  ├─ adapter.ts                  ShopAdapter / PageDriver interfaces, shared types
 │  │  ├─ fsm.ts                      pure state machine: transition table + transition()
+│  │  ├─ flow.ts                     pure "what next?" decision per (run state, page) + pay guard
+│  │  ├─ steps.ts                    content-side step executor (drives a PageDriver → events)
+│  │  ├─ orchestrator.ts             page-ready loop: decide → execute → apply, I/O injected
 │  │  ├─ triggers/                   Trigger interface, restock.ts, onPageOpen.ts (timedDrop later)
 │  │  ├─ scheduler.ts                interval / jitter / back-off math (pure)
 │  │  ├─ health/                     check types, selector checker, report builder, fingerprint compare
@@ -70,8 +73,9 @@ QuickSnipe/
 │  │  └─ redact.ts                   strip PII/secrets from logs & HTML snippets
 │  ├─ dom/                           content-side helpers: waitFor, robustClick, isVisible, snippet
 │  ├─ crypto/vault.ts                PBKDF2 + AES-GCM secret vault
+│  ├─ storage/                       KVStore (chrome / in-memory), settings/run repos, vault service
 │  ├─ background/                    service worker: index (event wiring), orchestrator, scheduler
-│  │                                 runtime, tabs, notifications, health runner, storage repos
+│  │                                 runtime, tabs, notifications, health runner, `qs` debug handle
 │  ├─ content/index.ts               finds adapter by hostname, executes driver commands
 │  ├─ offscreen/                     tiny offscreen document to play the alert sound (MV3 requirement)
 │  ├─ shops/

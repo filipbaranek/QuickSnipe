@@ -1,0 +1,9 @@
+/** All storage keys in one place, with the area they live in. */
+export const KEYS = {
+  /** local */ settings: 'settings',
+  /** local */ vaultBlob: 'vault.blob',
+  /** session */ vaultUnlocked: 'vault.unlocked',
+  /** session */ activeRuns: 'runs.active',
+  /** local */ recentRuns: 'runs.recent',
+  /** session */ logs: 'logs',
+} as const;
