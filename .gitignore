@@ -1,0 +1,7 @@
+node_modules/
+dist/
+coverage/
+*.log
+# Saved checkout pages contain personal data (name, address, card digits) - never commit
+tests/fixtures/**/private/*
+!tests/fixtures/**/private/.gitkeep
