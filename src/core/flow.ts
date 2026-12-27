@@ -4,7 +4,13 @@
 
 import { isTerminal, type Run, type StopReason } from './fsm';
 import type { StepCommand } from './steps';
-import { isCheckoutPage, type DeliveryPref, type FailureCode, type PageKind } from './types';
+import {
+  isCheckoutPage,
+  type DeliveryPref,
+  type FailureCode,
+  type PageKind,
+  type ProductRef,
+} from './types';
 
 export const MAX_ATTEMPTS = 3;
 /** Attempt key for clicking the final button. Recorded (and persisted) BEFORE the click, so
@@ -14,6 +20,8 @@ export const PLACE_ORDER_KEY = 'placeOrder';
 export interface FlowContext {
   page: PageKind;
   productUrl: string;
+  /** The watched product variant, used to find our line in the cart. */
+  product?: ProductRef | undefined;
   cartUrl: string;
   sizes: readonly string[];
   quantity: number;
@@ -42,6 +50,10 @@ export function stopReason(run: Run): StopReason | null {
   if (!run.policy.autoPlaceOrder) return 'autoPlaceOff';
   const max = run.policy.maxPrice;
   if (max !== undefined && (!run.price || run.price.amount > max)) return 'priceUnverified';
+  // Auto-placing is only safe if we know the order is exactly our item.
+  if (!run.cart?.verified) return 'cartUnverified';
+  if (run.cart.otherLines > 0) return 'cartNotClean';
+  if (run.quantity && run.quantity.actual > run.quantity.requested) return 'cartNotClean';
   return null;
 }
 
@@ -125,5 +137,10 @@ function rawDecision(run: Run, ctx: FlowContext): Decision {
 }
 
 function cartCommand(run: Run, ctx: FlowContext): StepCommand {
-  return { type: 'cart', size: run.size ?? ctx.sizes[0] ?? '', quantity: ctx.quantity };
+  return {
+    type: 'cart',
+    ref: ctx.product,
+    size: run.size ?? ctx.sizes[0] ?? '',
+    quantity: ctx.quantity,
+  };
 }

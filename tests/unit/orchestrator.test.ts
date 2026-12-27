@@ -7,11 +7,12 @@ import type { Run } from '../../src/core/fsm';
 import { NavigatedAwayError } from '../../src/core/errors';
 import { onPageReady, type OrchestratorIO, type PageOutcome } from '../../src/core/orchestrator';
 import { executeStep } from '../../src/core/steps';
-import { FakeShop } from '../helpers/fake-shop';
+import { FAKE_REF, FakeShop } from '../helpers/fake-shop';
 import { makeRun, T0 } from '../helpers/runs';
 
 const CTX: Omit<FlowContext, 'page'> = {
   productUrl: 'https://shop.test/product/1',
+  product: FAKE_REF,
   cartUrl: 'https://shop.test/cart',
   sizes: ['S', 'M'],
   quantity: 1,
@@ -59,6 +60,7 @@ describe('orchestrator simulation', () => {
       'selectSize M',
       'addToCart',
       'goto https://shop.test/cart',
+      'readCart',
       'goToCheckout',
       'address',
       'continue from checkout-address',
@@ -76,6 +78,42 @@ describe('orchestrator simulation', () => {
       makeRun({ policy: { dryRun: false, autoPlaceOrder: true } }),
     );
     expect(shop.orderPlaced).toBe(true);
+    expect(outcome.run.state).toBe('ORDER_PLACED');
+    expect(outcome.run.cart).toEqual({ verified: true, otherLines: 0 });
+  });
+
+  it('auto-place ON but other items in the cart: stops at pay (cartNotClean)', async () => {
+    const shop = new FakeShop();
+    shop.cart = [{ ref: { productId: '999' }, size: 'L', quantity: 1 }];
+    const { outcome, highlight } = await simulate(
+      shop,
+      makeRun({ policy: { dryRun: false, autoPlaceOrder: true } }),
+    );
+    expect(shop.orderPlaced).toBe(false);
+    expect(outcome.run.state).toBe('STOPPED_AT_PAY');
+    expect(outcome.run.stopReason).toBe('cartNotClean');
+    expect(highlight).toHaveBeenCalledOnce();
+  });
+
+  it('auto-place ON but the cart is unreadable: stops at pay (cartUnverified)', async () => {
+    const shop = new FakeShop({ cartReadable: false });
+    const { outcome } = await simulate(
+      shop,
+      makeRun({ policy: { dryRun: false, autoPlaceOrder: true } }),
+    );
+    expect(shop.orderPlaced).toBe(false);
+    expect(outcome.run.stopReason).toBe('cartUnverified');
+  });
+
+  it('a leftover piece from an earlier dry run is reduced back to the wanted quantity', async () => {
+    const shop = new FakeShop();
+    shop.cart = [{ ref: FAKE_REF, size: 'M', quantity: 1 }];
+    const { outcome } = await simulate(
+      shop,
+      makeRun({ policy: { dryRun: false, autoPlaceOrder: true } }),
+    );
+    expect(shop.calls).toContain('setQuantity 1');
+    expect(outcome.run.quantity).toEqual({ requested: 1, actual: 1 });
     expect(outcome.run.state).toBe('ORDER_PLACED');
   });
 
@@ -153,6 +191,7 @@ describe('orchestrator simulation', () => {
     const ready = {
       ...makeRun({ policy: { dryRun: false, autoPlaceOrder: true } }),
       state: 'READY_TO_PAY' as const,
+      cart: { verified: true, otherLines: 0 },
     };
     const out = await onPageReady(ready, 'checkout-review', CTX, io);
     expect(out.run.state).toBe('ORDER_SUBMITTED'); // assumed clicked

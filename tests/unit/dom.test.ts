@@ -143,6 +143,43 @@ describe('ManifestQuery', () => {
   });
 });
 
+describe('text-based selectors', () => {
+  const page = defineManifest({
+    version: 1,
+    lastVerified: '',
+    verifiedOn: '',
+    status: 'UNVERIFIED',
+    pages: {
+      cart: {
+        continue: {
+          description: 'continue',
+          css: ['button'],
+          textKey: 'continue',
+          notTextKey: 'continueShopping',
+        },
+        remove: { description: 'remove', css: ['button'], textKey: 'remove' },
+      },
+    },
+  }).pages.cart;
+  const texts = {
+    continue: ['Pokračovať'],
+    continueShopping: ['Pokračovať v nákupe'],
+    remove: ['Odstrániť'],
+  };
+
+  it('notTextKey drops look-alikes ("Pokračovať v nákupe" is not "Pokračovať")', () => {
+    document.body.innerHTML =
+      '<button id="a">POKRAČOVAŤ V NÁKUPE</button><button id="b">Pokračovať</button>';
+    const q = new ManifestQuery(page, document, texts);
+    expect(q.all('continue').map((e) => e.id)).toEqual(['b']);
+  });
+
+  it('icon-only buttons match by aria-label', () => {
+    document.body.innerHTML = '<button id="x" aria-label="Odstrániť"><svg></svg></button>';
+    expect(new ManifestQuery(page, document, texts).one('remove')?.id).toBe('x');
+  });
+});
+
 describe('captureHtml', () => {
   it('strips scripts/styles/inline styles/input values and scrubs emails', () => {
     document.body.innerHTML = `

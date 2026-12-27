@@ -12,6 +12,11 @@ function looseKey(label: string): string {
     .replace(/\s*\(?EU\)?$/, '');
 }
 
+/** Same size, allowing "EU 42" ~ "42". */
+export function sameSize(a: string, b: string): boolean {
+  return normalizeSize(a) === normalizeSize(b) || looseKey(a) === looseKey(b);
+}
+
 export interface SizePick {
   /** The label exactly as the page shows it (use this to click). */
   label: string;
@@ -43,7 +48,7 @@ const SIZE_PATTERNS: RegExp[] = [
   /^W\d{2}\s*L\d{2}$/, // W32 L34
   /^\d{2,3}\s?[A-H]{1,2}$/, // bra sizes: 75B
   /^\d{1,2}(\s*-\s*\d{1,2})?\s*\p{L}+/u, // kids: "3-4 YEARS", "6 MĚSÍCŮ"
-  /^(ONE SIZE|UNIQUE|UNI|OS|TU|JEDNA VELIKOST)$/,
+  /^(ONE SIZE|UNIQUE|UNI|OS|TU|JEDNA VELIKOST|JEDNA VEĽKOSŤ)$/,
 ];
 
 /** Heuristic used by health checks: does this text look like a clothing/shoe size? */

@@ -3,7 +3,7 @@
 
 import { DriverError } from '../core/errors';
 import type { PageSelectors, SelectorSpec } from '../core/selectors';
-import { matchesWords, textOf } from './text';
+import { labelOf, matchesWords } from './text';
 import { isVisible } from './visibility';
 import { waitFor } from './wait';
 
@@ -56,7 +56,11 @@ export class ManifestQuery<K extends string = string> {
       }
       if (spec.textKey) {
         const words = this.words(spec.textKey);
-        els = els.filter((e) => matchesWords(textOf(e), words));
+        els = els.filter((e) => matchesWords(labelOf(e), words));
+      }
+      if (spec.notTextKey) {
+        const not = this.words(spec.notTextKey);
+        els = els.filter((e) => !matchesWords(labelOf(e), not));
       }
       if (els.length)
         return { key, spec, elements: unique(els), candidateIndex: i, selectorUsed: css };

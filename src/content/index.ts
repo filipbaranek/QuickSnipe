@@ -17,6 +17,7 @@ import type { StepCommand } from '../core/steps';
 import { executeStep } from '../core/steps';
 import type { PageKind } from '../core/types';
 import { captureHtml } from '../dom/capture';
+import { STOP_TEXTS } from '../core/stop-reasons';
 import { highlight } from '../dom/highlight';
 import { probeSelectors } from '../dom/probe';
 import { findAdapter, shopSettingsOf } from '../shops/registry';
@@ -24,14 +25,6 @@ import { KEYS } from '../storage/keys';
 
 const URL_POLL_MS = 500;
 const SPA_SETTLE_MS = 300;
-
-const STOP_MESSAGES: Record<string, string> = {
-  dryRun: 'QuickSnipe dry run: stopped before payment. Nothing was ordered.',
-  autoPlaceOff: 'QuickSnipe: ready to pay. Review the order, then click the highlighted button.',
-  healthCheck: 'QuickSnipe site check: reached the final button (not clicked).',
-  priceUnverified:
-    'QuickSnipe: the price could not be verified against your max price. Review first.',
-};
 
 const adapter = findAdapter(location.href);
 if (adapter) start(adapter);
@@ -143,9 +136,9 @@ function start(adapter: AnyShopAdapter): void {
 }
 
 function stopMessage(command: StepCommand): string {
-  return command.type === 'stopAtPay'
-    ? (STOP_MESSAGES[command.reason] ?? STOP_MESSAGES.autoPlaceOff ?? '')
-    : 'QuickSnipe';
+  if (command.type !== 'stopAtPay') return 'QuickSnipe';
+  const t = STOP_TEXTS[command.reason];
+  return `QuickSnipe · ${t.title}. ${t.message}`;
 }
 
 type ContentHandlers = {

@@ -22,8 +22,11 @@ export interface SelectorSpec {
   css: readonly string[];
   /** Key of another spec on the same page: search only inside its elements. */
   within?: string;
-  /** Keep only elements whose text matches the locale word list under this key. */
+  /** Keep only elements whose text (or aria-label/title) matches the locale words under this
+   *  key. Matching is by prefix ("Add" matches "Add to bag"), so … */
   textKey?: string;
+  /** … drop elements matching these words, e.g. "Continue shopping" for a "Continue" key. */
+  notTextKey?: string;
   /** Missing is acceptable (e.g. a low-stock badge). */
   optional?: boolean;
   expect?: SelectorExpect;
@@ -36,7 +39,7 @@ export interface SelectorManifest {
   version: number;
   /** ISO date of the last check against the live site. */
   lastVerified: string;
-  /** Region/locale it was verified on, e.g. "cz/en". */
+  /** Region/locale it was verified on, e.g. "sk/sk". */
   verifiedOn: string;
   status: 'UNVERIFIED' | 'PARTIAL' | 'VERIFIED';
   pages: Readonly<Partial<Record<PageGroup, PageSelectors>>>;

@@ -51,11 +51,16 @@ export interface DeliveryPref {
   optionLabel?: string | undefined;
 }
 
-/** A line in the cart, as far as the core cares about it. */
-export interface CartLine {
+/** Identifies our line in the cart. */
+export interface CartTarget {
   ref?: ProductRef | undefined;
   size: string;
-  quantity: number;
+}
+
+/** A line in the cart as read from the page. Unknown parts are undefined / "" / null. */
+export interface CartLine extends CartTarget {
+  quantity: number | null;
+  name?: string | undefined;
 }
 
 /** Result of one checkout sub-task. `notApplicable` = this page doesn't have that section. */

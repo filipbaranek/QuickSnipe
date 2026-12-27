@@ -52,6 +52,7 @@ export const zaraSelectors = defineManifest({
           'main button',
         ],
         textKey: 'addToCart',
+        notTextKey: 'addToFavourites',
         expect: { count: 'one', visible: true, enabled: true, textKey: 'addToCart' },
       },
       /** Opens the size selector in the newer UI (where sizes are hidden until you click "Add").
@@ -131,6 +132,145 @@ export const zaraSelectors = defineManifest({
         optional: true,
       },
     },
+
+    // ---- cart page (…/shop/cart) ----------------------------------------------------------
+    // Sub-keys of a line use `within: 'line'`; the driver passes the line element as root.
+    cart: {
+      items: {
+        description: 'cart item list',
+        css: [
+          '[data-qa-id="shop-cart-items"]',
+          '[class*="shop-cart-item-list"]',
+          '.shop-cart-items',
+          'main',
+          'body',
+        ],
+      },
+      line: {
+        description: 'one cart line (product + size + quantity)',
+        within: 'items',
+        css: [
+          '[data-qa-id="shop-cart-item"]',
+          '.shop-cart-item',
+          'li[class*="shop-cart-item"]:not([class*="__"])',
+          '[class*="cart-item"]:not([class*="__"]):not([class*="-list"])',
+        ],
+        expect: { count: 'oneOrMore', visible: true },
+      },
+      lineLink: {
+        description: 'product link in a line (product id + colour v1 come from its URL)',
+        within: 'line',
+        css: ['a[data-qa-id*="product"][href*=".html"]', 'a[href*=".html"]'],
+        expect: { visible: true },
+      },
+      lineName: {
+        description: 'product name in a line',
+        within: 'line',
+        css: [
+          '[data-qa-id="shop-cart-item-name"]',
+          '[class*="item-header__name"]',
+          '[class*="item-name"]',
+          'a[href*=".html"]:not(:has(img))',
+        ],
+        optional: true,
+      },
+      lineSize: {
+        description: 'size in a line (may also contain the colour, e.g. "M | ECRU")',
+        within: 'line',
+        css: [
+          '[data-qa-id="shop-cart-item-size"]',
+          '[class*="details-base__size"]',
+          '[class*="item-size"]',
+          '[class*="__size"]',
+        ],
+        expect: { visible: true, looksLike: 'nonEmpty' },
+      },
+      lineQuantity: {
+        description: 'quantity in a line (input value or text)',
+        within: 'line',
+        css: [
+          '[data-qa-id="shop-cart-item-quantity"]',
+          'input[class*="quantity"]',
+          '[class*="quantity-selector"] input',
+          '[class*="quantity"] input',
+          '[class*="quantity__value"]',
+          '[class*="quantity"]',
+        ],
+        expect: { visible: true },
+      },
+      quantityIncrease: {
+        description: '"+" button of a line',
+        within: 'line',
+        css: [
+          '[data-qa-id="shop-cart-item-quantity-increase"]',
+          'button[data-qa-action*="increase"]',
+          '[class*="quantity"] button[class*="increase"]',
+          '[class*="quantity"] button[class*="plus"]',
+          '[class*="quantity"] button:last-of-type',
+        ],
+        optional: true,
+      },
+      quantityDecrease: {
+        description: '"−" button of a line',
+        within: 'line',
+        css: [
+          '[data-qa-id="shop-cart-item-quantity-decrease"]',
+          'button[data-qa-action*="decrease"]',
+          '[class*="quantity"] button[class*="decrease"]',
+          '[class*="quantity"] button[class*="minus"]',
+          '[class*="quantity"] button:first-of-type',
+        ],
+        optional: true,
+      },
+      lineRemove: {
+        description: 'remove button of a line',
+        within: 'line',
+        css: [
+          '[data-qa-id="shop-cart-item-delete"]',
+          'button[data-qa-action*="delete"]',
+          'button[data-qa-action*="remove"]',
+          'button[aria-label]',
+          'button',
+        ],
+        textKey: 'remove',
+        expect: { visible: true },
+      },
+      linePrice: {
+        description: 'price of a line',
+        within: 'line',
+        css: ['[data-qa-id="shop-cart-item-price"]', '.money-amount__main'],
+        optional: true,
+      },
+      empty: {
+        description: 'empty-cart state',
+        css: [
+          '[data-qa-id="shop-cart-empty"]',
+          '[class*="shop-cart-empty"]',
+          '[class*="cart-empty"]',
+        ],
+        optional: true,
+      },
+      emptyText: {
+        description: 'empty-cart message (by text)',
+        css: ['main h1, main h2, main p, main span'],
+        textKey: 'cartEmpty',
+        optional: true,
+      },
+      continue: {
+        description: '"Continue" button to checkout',
+        css: [
+          '[data-qa-id="shop-continue"]',
+          '[data-qa-action="shop-continue"]',
+          'button[data-qa-action*="continue"]',
+          '[class*="shop-cart-footer"] button',
+          '[class*="cart-footer"] button',
+          'button',
+        ],
+        textKey: 'continue',
+        notTextKey: 'continueShopping',
+        expect: { count: 'one', visible: true, enabled: true, textKey: 'continue' },
+      },
+    },
   },
 });
 
@@ -164,16 +304,38 @@ export const zaraUrls = {
 } as const;
 
 /** Visible words per site language, used for text-based selector fallbacks and sanity
- *  checks. Extend from Options → Zara → "Text overrides" without rebuilding. */
+ *  checks. Matching ignores case and diacritics and is by prefix ("Pridať" matches "PRIDAŤ DO
+ *  KOŠÍKA"). English is always added as a fallback. ⚠ UNVERIFIED guesses: confirm against the
+ *  live site; extend from Options → Zara → "Text overrides" without rebuilding. */
 export const zaraTexts: Record<string, Record<string, string[]>> = {
+  sk: {
+    addToCart: ['Pridať', 'Pridať do košíka'],
+    addToFavourites: ['Pridať do obľúbených', 'Obľúbené'],
+    notifyMe: ['Upozorniť', 'Upozorniť ma', 'Dajte mi vedieť', 'Čoskoro', 'Podobné'],
+    lowStock: ['Posledné kusy', 'Posledných pár kusov', 'Málo kusov', 'Len pár kusov'],
+    continue: ['Pokračovať', 'Objednať', 'K pokladni'],
+    continueShopping: ['Pokračovať v nákupe', 'Pokračovať v nakupovaní'],
+    remove: ['Odstrániť', 'Vymazať', 'Odobrať'],
+    cartEmpty: ['Košík je prázdny', 'Váš košík je prázdny', 'Nákupný košík je prázdny'],
+  },
   en: {
     addToCart: ['Add', 'Add to bag', 'Add to basket', 'Add to cart'],
+    addToFavourites: ['Add to favourites', 'Add to favorites', 'Favourites', 'Favorites'],
     notifyMe: ['Notify me', 'Coming soon', 'Back soon', 'Similar products'],
     lowStock: ['Few items left', 'Last items'],
+    continue: ['Continue', 'Checkout', 'Proceed to checkout', 'Process order'],
+    continueShopping: ['Continue shopping'],
+    remove: ['Remove', 'Delete'],
+    cartEmpty: ['Your basket is empty', 'Your cart is empty', 'Your bag is empty'],
   },
   cs: {
     addToCart: ['Přidat', 'Přidat do košíku'],
+    addToFavourites: ['Přidat do oblíbených', 'Oblíbené'],
     notifyMe: ['Upozornit', 'Upozornit mě', 'Již brzy', 'Podobné produkty'],
     lowStock: ['Posledních pár kusů', 'Poslední kusy'],
+    continue: ['Pokračovat', 'Objednat', 'K pokladně'],
+    continueShopping: ['Pokračovat v nákupu', 'Pokračovat v nakupování'],
+    remove: ['Odstranit', 'Smazat', 'Odebrat'],
+    cartEmpty: ['Košík je prázdný', 'Váš košík je prázdný', 'Nákupní košík je prázdný'],
   },
 };

@@ -82,15 +82,15 @@ export function waitFor<T>(
   });
 }
 
-/** Like waitFor, but resolves to false instead of rejecting on timeout. */
-export async function waitForOptional(
-  probe: () => boolean,
+/** Like waitFor, but resolves to null instead of rejecting on timeout. */
+export async function waitForOptional<T>(
+  probe: () => T | null | undefined | false,
   opts: Omit<WaitOptions, 'description'>,
-): Promise<boolean> {
+): Promise<T | null> {
   try {
-    return await waitFor(() => probe(), { ...opts, description: 'optional condition' });
+    return await waitFor(probe, { ...opts, description: 'optional condition' });
   } catch (e) {
-    if (e instanceof DriverError && e.code === 'ELEMENT_NOT_FOUND') return false;
+    if (e instanceof DriverError && e.code === 'ELEMENT_NOT_FOUND') return null;
     throw e;
   }
 }

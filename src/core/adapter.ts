@@ -7,6 +7,7 @@ import type { z } from 'zod';
 import type { Logger } from './log';
 import type {
   CartLine,
+  CartTarget,
   DeliveryPref,
   PageKind,
   ProductInfo,
@@ -106,9 +107,12 @@ export interface PageDriver {
   addToCart(): Promise<void>;
 
   // cart
-  /** Sets the line's quantity; returns the quantity the shop actually accepted. */
-  setQuantity?(line: CartLine): Promise<number>;
-  removeFromCart(line: CartLine): Promise<void>;
+  /** Reads all cart lines once the cart has rendered ([] = empty cart), or null if the cart
+   *  contents can't be read (selectors broken). Unknown parts of a line are left empty. */
+  readCart(): Promise<CartLine[] | null>;
+  /** Sets our line's quantity; returns the quantity the shop actually accepted. */
+  setQuantity?(target: CartTarget, quantity: number): Promise<number>;
+  removeFromCart(target: CartTarget): Promise<void>;
   goToCheckout(): Promise<void>;
 
   // checkout sub-tasks (called on every checkout page until done; may be on one page or many)

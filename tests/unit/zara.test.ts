@@ -5,18 +5,21 @@ import { Logger } from '../../src/core/log';
 import { Redactor } from '../../src/core/redact';
 import { findAdapter, SHOPS } from '../../src/shops/registry';
 import { createZaraStockApi, sizesFromJson, zaraApiUrl } from '../../src/shops/zara/api';
-import { ZaraPageDriver } from '../../src/shops/zara/driver';
+import { sizeFromLineText, ZaraPageDriver } from '../../src/shops/zara/driver';
 import { effectiveTexts, ZaraSettingsSchema, zaraLang } from '../../src/shops/zara/settings';
 import { classifyZaraUrl, parseZaraProductRef, zaraLabelFromUrl } from '../../src/shops/zara/urls';
-import { mountZaraProduct, PRODUCT_URL } from '../helpers/zara-fixture';
+import { mountZaraCart, mountZaraProduct, PRODUCT_URL } from '../helpers/zara-fixture';
 
 const u = (s: string) => new URL(s);
 const settings = (over: Record<string, unknown> = {}) => ZaraSettingsSchema.parse(over);
 const log = new Logger({ scope: 't', sinks: [], redactor: new Redactor(), level: () => 'error' });
-const driver = () => new ZaraPageDriver(document, settings(), { log, stepTimeoutMs: 2000 });
+const driver = (stepTimeoutMs = 2000) =>
+  new ZaraPageDriver(document, settings(), { log, stepTimeoutMs });
 
 describe('Zara URLs', () => {
   it.each([
+    ['https://www.zara.com/sk/sk/lnena-kosela-p01234567.html?v1=1', 'product'],
+    ['https://www.zara.com/sk/sk/shop/cart', 'cart'],
     ['https://www.zara.com/cz/en/linen-shirt-p01234567.html?v1=1', 'product'],
     ['https://www.zara.com/cz/cs/shop/cart', 'cart'],
     ['https://www.zara.com/cz/en/logon', 'login'],
@@ -49,7 +52,8 @@ describe('Zara URLs', () => {
 describe('Zara settings', () => {
   it('defaults', () => {
     const s = settings();
-    expect(s.baseUrl).toBe('https://www.zara.com/cz/en/');
+    expect(s.baseUrl).toBe('https://www.zara.com/sk/sk/');
+    expect(zaraLang(s)).toBe('sk');
     expect(s.useStockApi).toBe(false);
     expect(s.delivery.method).toBe('home');
   });
@@ -67,6 +71,12 @@ describe('Zara settings', () => {
     expect(zaraLang(cs)).toBe('cs');
     expect(effectiveTexts(cs).addToCart?.slice(0, 2)).toEqual(['Koupit', 'Přidat']);
     expect(effectiveTexts(cs).addToCart).toContain('Add');
+  });
+  it('Slovak words, with English as fallback', () => {
+    const t = effectiveTexts(settings());
+    expect(t.addToCart?.[0]).toBe('Pridať');
+    expect(t.continue).toEqual(expect.arrayContaining(['Pokračovať', 'Continue']));
+    expect(t.continueShopping).toContain('Pokračovať v nákupe');
   });
 });
 
@@ -94,7 +104,7 @@ describe('Zara stock API (unverified response shape)', () => {
 
   it('builds the ajax URL', () => {
     expect(zaraApiUrl(PRODUCT_URL, ref)).toBe(
-      'https://www.zara.com/cz/en/linen-shirt-p01234567.html?v1=364090443&ajax=true',
+      'https://www.zara.com/sk/sk/lnena-kosela-p01234567.html?v1=364090443&ajax=true',
     );
   });
   it('extracts sizes of the right colour', () => {
@@ -126,8 +136,8 @@ describe('ZaraPageDriver on a synthetic product page', () => {
   it('reads name and price', async () => {
     mountZaraProduct('inline');
     expect(await driver().getProductInfo()).toMatchObject({
-      name: 'Linen shirt',
-      price: { amount: 1299, currency: 'CZK' },
+      name: 'Ľanová košeľa',
+      price: { amount: 29.95, currency: 'EUR' },
       ref: { productId: '01234567' },
     });
   });
@@ -165,6 +175,69 @@ describe('ZaraPageDriver on a synthetic product page', () => {
     await expect(driver().getSizes({ allowOpen: false })).rejects.toThrow(/not visible/);
     expect(document.getElementById('size-panel')?.hidden).toBe(true);
   });
+});
+
+describe('ZaraPageDriver on a synthetic cart page', () => {
+  const OURS = { productId: '01234567', colorId: '364090443' };
+  const target = { ref: OURS, size: 'M' };
+
+  it('reads the lines: product + colour from the link, size, quantity', async () => {
+    mountZaraCart([
+      { productId: '01234567', colorId: '364090443', size: 'M', quantity: 1 },
+      { productId: '05555555', colorId: '800', size: 'EU 42', quantity: 2 },
+    ]);
+    expect(await driver().readCart()).toEqual([
+      { ref: OURS, size: 'M', quantity: 1, name: 'Produkt 01234567' },
+      {
+        ref: { productId: '05555555', colorId: '800' },
+        size: 'EU 42',
+        quantity: 2,
+        name: 'Produkt 05555555',
+      },
+    ]);
+  });
+
+  it('empty cart → [] (not "unreadable")', async () => {
+    mountZaraCart([]);
+    expect(await driver().readCart()).toEqual([]);
+  });
+
+  it('unrecognized cart page → null', async () => {
+    document.body.innerHTML = '<main><div>something else</div></main>';
+    expect(await driver(300).readCart()).toBeNull();
+  });
+
+  it('setQuantity clicks + until reached, or until the shop stops accepting more', async () => {
+    const page = mountZaraCart([{ ...OURS, size: 'M', quantity: 1 }], { maxQuantity: 3 });
+    expect(await driver().setQuantity(target, 2)).toBe(2);
+    expect(await driver().setQuantity(target, 5)).toBe(3); // + disabled at 3
+    expect(await driver().setQuantity(target, 1)).toBe(1);
+    expect(page.quantities()).toEqual([1]);
+  });
+
+  it('removeFromCart removes only our line', async () => {
+    mountZaraCart([
+      { productId: '05555555', colorId: '800', size: 'M', quantity: 1 },
+      { ...OURS, size: 'M', quantity: 1 },
+    ]);
+    await driver().removeFromCart(target);
+    expect((await driver().readCart())?.map((l) => l.ref?.productId)).toEqual(['05555555']);
+  });
+
+  it('goToCheckout clicks "Pokračovať", not "Pokračovať v nákupe"', async () => {
+    const page = mountZaraCart([{ ...OURS, size: 'M', quantity: 1 }]);
+    await driver().goToCheckout();
+    expect(page.continued()).toBe(true);
+  });
+
+  it.each([
+    ['M | ECRU', 'M'],
+    ['ECRU | M', 'M'],
+    ['Veľkosť: L', 'L'],
+    ['Veľkosť XL', 'XL'],
+    ['EU 42 · Čierna', 'EU 42'],
+    ['Čierna', ''],
+  ])('size from line text %j → %j', (text, size) => expect(sizeFromLineText(text)).toBe(size));
 });
 
 describe('registry', () => {

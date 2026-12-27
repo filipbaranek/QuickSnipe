@@ -3,7 +3,7 @@ import type { FieldDescriptor } from '../../core/adapter';
 import { POLL_MIN_SEC } from '../../core/scheduler';
 import { zaraTexts } from './selectors';
 
-export const ZARA_DEFAULT_BASE_URL = 'https://www.zara.com/cz/en/';
+export const ZARA_DEFAULT_BASE_URL = 'https://www.zara.com/sk/sk/';
 const BASE_URL_RE = /^https:\/\/www\.zara\.com\/[a-z]{2}\/[a-z]{2}\/$/;
 
 const withSlash = (s: string) => (s.endsWith('/') ? s : `${s}/`);
@@ -11,12 +11,12 @@ const optionalUrl = z.union([z.literal(''), z.url({ protocol: /^https$/ })]);
 
 export const ZaraSettingsSchema = z.object({
   enabled: z.boolean().default(true),
-  /** Region + language root, e.g. https://www.zara.com/cz/en/ */
+  /** Region + language root, e.g. https://www.zara.com/sk/sk/ (Slovakia, Slovak). */
   baseUrl: z
     .string()
     .trim()
     .transform(withSlash)
-    .pipe(z.string().regex(BASE_URL_RE, 'must look like https://www.zara.com/cz/en/'))
+    .pipe(z.string().regex(BASE_URL_RE, 'must look like https://www.zara.com/sk/sk/'))
     .default(ZARA_DEFAULT_BASE_URL),
   /** Product used by the site checks: ideally a basic item that's always in stock. */
   referenceProductUrl: optionalUrl.default(''),
@@ -98,7 +98,7 @@ export const ZARA_FIELDS: readonly FieldDescriptor[] = [
   },
 ];
 
-/** Site language from the base URL ("…/cz/en/" → "en"). */
+/** Site language from the base URL ("…/sk/sk/" → "sk", "…/sk/en/" → "en"). */
 export function zaraLang(s: ZaraSettings): string {
   return /\/[a-z]{2}\/([a-z]{2})\/$/.exec(s.baseUrl)?.[1] ?? 'en';
 }

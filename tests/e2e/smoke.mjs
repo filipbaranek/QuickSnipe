@@ -1,7 +1,8 @@
 // End-to-end smoke test (npm run smoke): headless Brave/Chromium loads dist/ as an unpacked
 // extension; "www.zara.com" is mapped to a local HTTPS server serving SYNTHETIC pages.
 // Never touches the real site or your browser profile (throwaway profile in a temp dir).
-// Checks the plumbing: content script ↔ background, triggers, orchestrator, restock watcher.
+// Checks the plumbing: content script ↔ background, triggers, orchestrator, restock watcher,
+// cart verification and quantity.
 // Browser: $QS_BROWSER, default brave-browser (any Chromium-based browser works).
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -33,22 +34,29 @@ execFileSync(
 );
 const PORT = 8443;
 const CDP = 9333;
-const PRODUCT = 'https://www.zara.com/cz/en/linen-shirt-p01234567.html?v1=364090443';
+const PRODUCT = 'https://www.zara.com/sk/sk/lnena-kosela-p01234567.html?v1=364090443';
+const PATHS = {
+  product: '/sk/sk/lnena-kosela-p01234567.html',
+  cart: '/sk/sk/shop/cart',
+  checkout: '/sk/sk/shop/checkout/address',
+};
 
-const productHtml = `<!doctype html><html><head><title>Linen shirt</title></head><body>
-<header><a data-qa-id="layout-header-go-to-cart" href="/cz/en/shop/cart">Cart
+// The synthetic shop keeps its cart in localStorage (same origin for all pages).
+const productHtml = `<!doctype html><html lang="sk"><head><meta charset="utf-8"><title>Ľanová košeľa</title></head><body>
+<header><a data-qa-id="layout-header-go-to-cart" href="${PATHS.cart}">Košík
   <span data-qa-id="layout-header-go-to-cart-items-count">0</span></a></header>
 <main>
   <div class="product-detail-info">
-    <h1 class="product-detail-info__header-name">Linen shirt</h1>
-    <div class="product-detail-info__price"><span class="money-amount__main">1 299 Kč</span></div>
-    <button data-qa-action="add-to-cart">Add</button>
+    <h1 class="product-detail-info__header-name">Ľanová košeľa</h1>
+    <div class="product-detail-info__price"><span class="money-amount__main">29,95 EUR</span></div>
+    <button aria-label="Pridať do obľúbených">♡</button>
+    <button data-qa-action="add-to-cart">Pridať</button>
   </div>
   <div id="size-panel" hidden>
     <ul class="size-selector-sizes">
-      <li class="size-selector-sizes__size"><button data-qa-action="size-out-of-stock"><span class="size-selector-sizes-size__label">S</span><span>Notify me</span></button></li>
+      <li class="size-selector-sizes__size"><button data-qa-action="size-out-of-stock"><span class="size-selector-sizes-size__label">S</span><span>Upozorniť ma</span></button></li>
       <li class="size-selector-sizes__size"><button data-qa-action="size-in-stock"><span class="size-selector-sizes-size__label">M</span></button></li>
-      <li class="size-selector-sizes__size"><button data-qa-action="size-low-on-stock"><span class="size-selector-sizes-size__label">L</span></button></li>
+      <li class="size-selector-sizes__size"><button data-qa-action="size-low-on-stock"><span class="size-selector-sizes-size__label">L</span><span>Posledné kusy</span></button></li>
     </ul>
   </div>
 </main>
@@ -57,20 +65,68 @@ const productHtml = `<!doctype html><html><head><title>Linen shirt</title></head
   const counter = document.querySelector('[data-qa-id="layout-header-go-to-cart-items-count"]');
   document.querySelector('[data-qa-action="add-to-cart"]').addEventListener('click', () => { panel.hidden = false; });
   for (const b of document.querySelectorAll('[data-qa-action="size-in-stock"],[data-qa-action="size-low-on-stock"]'))
-    b.addEventListener('click', () => { counter.textContent = String(+counter.textContent + 1); panel.hidden = true; window.__added = b.textContent.trim(); });
+    b.addEventListener('click', () => {
+      const size = b.querySelector('.size-selector-sizes-size__label').textContent;
+      const cart = JSON.parse(localStorage.getItem('qsCart') || '[]');
+      const line = cart.find((l) => l.size === size);
+      if (line) line.qty++; else cart.push({ size, qty: 1 });
+      localStorage.setItem('qsCart', JSON.stringify(cart));
+      counter.textContent = String(+counter.textContent + 1);
+      panel.hidden = true;
+    });
 </script></body></html>`;
-const cartHtml = `<!doctype html><html><body><h1>Cart</h1><p>1 item</p></body></html>`;
+
+// Cart: renders late (like an SPA) and re-renders everything on each change (like React).
+const cartHtml = `<!doctype html><html lang="sk"><head><meta charset="utf-8"><title>Košík</title></head><body>
+<main></main>
+<script>
+  const MAX = 3;
+  const cart = JSON.parse(localStorage.getItem('qsCart') || '[]');
+  const save = () => localStorage.setItem('qsCart', JSON.stringify(cart));
+  function render() {
+    const main = document.querySelector('main');
+    if (!cart.length) {
+      main.innerHTML = '<div class="shop-cart-empty"><h2>Váš košík je prázdny</h2></div>';
+      return;
+    }
+    const href = '${PATHS.product}?v1=364090443';
+    main.innerHTML = '<div class="shop-cart-items">' + cart.map((l, i) =>
+      '<div class="shop-cart-item" data-i="' + i + '">' +
+        '<a href="' + href + '"><img alt=""></a>' +
+        '<a class="shop-cart-item-header__name" href="' + href + '">Ľanová košeľa</a>' +
+        '<span class="shop-cart-item-details-base__size">' + l.size + ' | ECRU</span>' +
+        '<div class="quantity-selector">' +
+          '<button class="quantity-selector__decrease" aria-label="Znížiť">−</button>' +
+          '<input class="quantity-selector__input" value="' + l.qty + '" readonly>' +
+          '<button class="quantity-selector__increase" aria-label="Zvýšiť"' + (l.qty >= MAX ? ' disabled' : '') + '>+</button>' +
+        '</div>' +
+        '<span class="money-amount__main">29,95 EUR</span>' +
+        '<button class="shop-cart-item-actions__delete" aria-label="Odstrániť"><svg></svg></button>' +
+      '</div>').join('') + '</div>' +
+      '<div class="shop-cart-footer"><button id="shop">Pokračovať v nákupe</button><button id="go">Pokračovať</button></div>';
+    for (const el of document.querySelectorAll('.shop-cart-item')) {
+      const l = cart[+el.dataset.i];
+      el.querySelector('.quantity-selector__increase').onclick = () => { l.qty = Math.min(MAX, l.qty + 1); save(); setTimeout(render, 150); };
+      el.querySelector('.quantity-selector__decrease').onclick = () => { l.qty = Math.max(1, l.qty - 1); save(); setTimeout(render, 150); };
+      el.querySelector('[aria-label="Odstrániť"]').onclick = () => { cart.splice(+el.dataset.i, 1); save(); render(); };
+    }
+    document.getElementById('shop').onclick = () => { location.href = '${PATHS.product}'; };
+    document.getElementById('go').onclick = () => { location.href = '${PATHS.checkout}'; };
+  }
+  setTimeout(render, 400);
+</script></body></html>`;
+
+const checkoutHtml = `<!doctype html><html lang="sk"><head><meta charset="utf-8"><title>Doručenie</title></head><body>
+<main><h1>Kam vám to máme doručiť?</h1></main></body></html>`;
 
 const server = https.createServer(
   { key: readFileSync(join(here, 'key.pem')), cert: readFileSync(join(here, 'cert.pem')) },
   (req, res) => {
     const path = (req.url ?? '').split('?')[0];
     const body =
-      path === '/cz/en/linen-shirt-p01234567.html'
-        ? productHtml
-        : path === '/cz/en/shop/cart'
-          ? cartHtml
-          : null;
+      { [PATHS.product]: productHtml, [PATHS.cart]: cartHtml, [PATHS.checkout]: checkoutHtml }[
+        path
+      ] ?? null;
     res.writeHead(body ? 200 : 404, { 'content-type': 'text/html; charset=utf-8' });
     res.end(body ?? 'not found');
   },
@@ -195,7 +251,7 @@ try {
 
   await bg.evaluate(`qs.set({ logLevel: 'debug', stepTimeoutSec: 8 })`);
   const item = await bg.evaluate(
-    `qs.addItem(${JSON.stringify(PRODUCT)}, ['XS', 'M', 'L'], { triggers: ['onPageOpen'] }).then(i => i.label)`,
+    `qs.addItem(${JSON.stringify(PRODUCT)}, ['XS', 'M', 'L'], { quantity: 2, triggers: ['onPageOpen'] }).then(i => i.label)`,
   );
   console.log('✓ watch item added:', item);
   await sleep(600);
@@ -220,14 +276,17 @@ try {
     console.log(`   ${h.from.padEnd(14)} → ${h.to.padEnd(14)} ${h.event}`);
   console.log('   failure:', JSON.stringify(run.failure));
 
+  const has = (r, event) => r?.history.some((h) => h.event === event);
   const expected =
     run.size === 'M' &&
-    run.history.some((h) => h.to === 'IN_CART') &&
+    has(run, 'CART_CHECKED(ok)') &&
+    has(run, 'QUANTITY_SET(2/2)') &&
+    run.history.some((h) => h.to === 'CHECKOUT') &&
     run.state === 'FAILED' &&
-    /cart page is not implemented/.test(run.failure?.reason ?? '');
+    /checkout \(address\) is not implemented/.test(run.failure?.reason ?? '');
   console.log(
     expected
-      ? '\n✓ product step worked end-to-end; stopped at the (not yet implemented) cart step as expected'
+      ? '\n✓ product → cart (verified, quantity 2 via "+") → checkout; stopped at the (not yet implemented) checkout step as expected'
       : '\n✗ unexpected outcome',
   );
   failed = !expected;
@@ -277,13 +336,17 @@ try {
   console.log(
     `restock (in stock): run trigger ${run2?.trigger}, size ${run2?.size}, state ${run2?.state}`,
   );
+  console.log(
+    `   cart check: ${run2?.history.find((h) => h.event.startsWith('CART_CHECKED'))?.event}`,
+  );
   const ok2 =
     run2?.trigger === 'restock' &&
     run2?.size === 'L' &&
-    run2?.history.some((h) => h.to === 'IN_CART');
+    has(run2, 'CART_CHECKED(1 other line(s))') && // the 2× M from the first run is still there
+    run2?.history.some((h) => h.to === 'CHECKOUT');
   console.log(
     ok2
-      ? '✓ restock found size L and ran the product step in the check tab'
+      ? '✓ restock found size L, ran in the check tab, and noticed the other item in the cart'
       : '✗ unexpected restock outcome',
   );
   failed ||= !ok2;

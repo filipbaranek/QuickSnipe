@@ -36,7 +36,15 @@ export const TERMINAL_STATES: ReadonlySet<RunState> = new Set([
 ]);
 export const isTerminal = (s: RunState): boolean => TERMINAL_STATES.has(s);
 
-export type StopReason = 'dryRun' | 'autoPlaceOff' | 'healthCheck' | 'priceUnverified';
+export type StopReason =
+  | 'dryRun'
+  | 'autoPlaceOff'
+  | 'healthCheck'
+  | 'priceUnverified'
+  /** The cart holds something besides our item (or more of it than wanted). */
+  | 'cartNotClean'
+  /** The cart contents couldn't be read, so we can't be sure what the order contains. */
+  | 'cartUnverified';
 export type StepStatus = 'done' | 'skipped';
 
 export type RunEvent =
@@ -44,6 +52,7 @@ export type RunEvent =
   | { type: 'PRODUCT_OK'; price?: Price | undefined }
   | { type: 'SIZE_SELECTED'; size: string }
   | { type: 'ADDED_TO_CART' }
+  | { type: 'CART_CHECKED'; verified: boolean; otherLines: number }
   | { type: 'QUANTITY_SET'; requested: number; actual: number }
   | { type: 'CHECKOUT_REQUESTED' }
   | { type: 'STEP_DONE'; step: CheckoutTask; status: StepStatus; detail?: string | undefined }
@@ -89,6 +98,8 @@ export interface Run {
   deadlineAt: number;
   size?: string | undefined;
   quantity?: { requested: number; actual: number } | undefined;
+  /** Result of the last cart check (see core/cart.ts). */
+  cart?: { verified: boolean; otherLines: number } | undefined;
   price?: Price | undefined;
   checkout: Partial<Record<CheckoutTask, StepStatus>>;
   stopReason?: StopReason | undefined;
@@ -159,11 +170,13 @@ const TABLE: Record<RunState, Edges> = {
   },
   IN_CART: {
     PAGE: (ev, run) => (isCheckoutPage(ev.kind) ? 'CHECKOUT' : run.state),
+    CART_CHECKED: stay,
     QUANTITY_SET: stay,
     CHECKOUT_REQUESTED: stay,
   },
   CHECKOUT: {
     PAGE: confirmationOrStay,
+    CART_CHECKED: stay,
     QUANTITY_SET: stay,
     CHECKOUT_REQUESTED: stay,
     STEP_DONE: stay,
@@ -196,6 +209,10 @@ export function describeEvent(ev: RunEvent): string {
       return ev.price ? `PRODUCT_OK(${ev.price.amount} ${ev.price.currency})` : 'PRODUCT_OK';
     case 'SIZE_SELECTED':
       return `SIZE_SELECTED(${ev.size})`;
+    case 'CART_CHECKED':
+      return `CART_CHECKED(${
+        !ev.verified ? 'unverified' : ev.otherLines ? `${ev.otherLines} other line(s)` : 'ok'
+      })`;
     case 'QUANTITY_SET':
       return `QUANTITY_SET(${ev.actual}/${ev.requested})`;
     case 'STEP_DONE':
@@ -244,6 +261,8 @@ function applyData(run: Run, ev: RunEvent): Run {
       return { ...run, price: ev.price ?? run.price };
     case 'SIZE_SELECTED':
       return { ...run, size: ev.size };
+    case 'CART_CHECKED':
+      return { ...run, cart: { verified: ev.verified, otherLines: ev.otherLines } };
     case 'QUANTITY_SET':
       return { ...run, quantity: { requested: ev.requested, actual: ev.actual } };
     case 'STEP_DONE':

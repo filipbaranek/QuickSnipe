@@ -3,9 +3,18 @@
 
 import type { PageDriver } from '../../src/core/adapter';
 import { DriverError } from '../../src/core/errors';
-import type { CartLine, PageKind, Price, SizeOption, StepOutcome } from '../../src/core/types';
+import type {
+  CartLine,
+  PageKind,
+  Price,
+  ProductRef,
+  SizeOption,
+  StepOutcome,
+} from '../../src/core/types';
 
 export const PAY_BUTTON = { tagName: 'BUTTON', id: 'pay' } as unknown as Element;
+/** The product the fake shop sells; put it in FlowContext.product. */
+export const FAKE_REF: ProductRef = { productId: '1', colorId: '7' };
 
 export interface FakeShopOptions {
   sizes?: SizeOption[];
@@ -16,6 +25,8 @@ export interface FakeShopOptions {
   cvvRequired?: boolean;
   /** If true, "continue" doesn't advance (simulates a broken selector). */
   continueBroken?: boolean;
+  /** If false, readCart() returns null (simulates broken cart selectors). */
+  cartReadable?: boolean;
 }
 
 export class FakeShop {
@@ -45,6 +56,7 @@ export class FakeShop {
       maxQuantity: opts.maxQuantity ?? 10,
       cvvRequired: opts.cvvRequired ?? false,
       continueBroken: opts.continueBroken ?? false,
+      cartReadable: opts.cartReadable ?? true,
     };
   }
 
@@ -73,18 +85,25 @@ export class FakeShop {
     addToCart: () => {
       this.calls.push('addToCart');
       if (!this.selectedSize) throw new DriverError('STEP_FAILED', 'no size selected');
-      this.cart.push({ size: this.selectedSize, quantity: 1 });
+      const size = this.selectedSize;
+      const line = this.cart.find((c) => c.ref === FAKE_REF && c.size === size);
+      if (line) line.quantity = (line.quantity ?? 0) + 1;
+      else this.cart.push({ ref: FAKE_REF, size, quantity: 1 });
       return Promise.resolve();
     },
-    setQuantity: (line) => {
-      this.calls.push(`setQuantity ${line.quantity}`);
-      const actual = Math.min(line.quantity, this.o.maxQuantity);
-      const l = this.cart.find((c) => c.size === line.size);
+    readCart: () => {
+      this.calls.push('readCart');
+      return Promise.resolve(this.o.cartReadable ? this.cart.map((l) => ({ ...l })) : null);
+    },
+    setQuantity: (target, quantity) => {
+      this.calls.push(`setQuantity ${quantity}`);
+      const actual = Math.min(quantity, this.o.maxQuantity);
+      const l = this.cart.find((c) => c.size === target.size);
       if (l) l.quantity = actual;
       return Promise.resolve(actual);
     },
-    removeFromCart: (line) => {
-      this.cart = this.cart.filter((c) => c.size !== line.size);
+    removeFromCart: (target) => {
+      this.cart = this.cart.filter((c) => c.size !== target.size);
       return Promise.resolve();
     },
     goToCheckout: () => {

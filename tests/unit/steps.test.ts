@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { executeStep, type StepDeps } from '../../src/core/steps';
-import { FakeShop, PAY_BUTTON } from '../helpers/fake-shop';
+import { FAKE_REF, FakeShop, PAY_BUTTON } from '../helpers/fake-shop';
 
 const deps = (over: Partial<StepDeps> = {}): StepDeps => ({
   getCvv: () => Promise.resolve('123'),
@@ -14,7 +14,7 @@ describe('executeStep', () => {
     const r = await executeStep(shop.driver, { type: 'product', sizes: ['S', 'M', 'L'] }, deps());
     expect(r.events.map((e) => e.type)).toEqual(['PRODUCT_OK', 'SIZE_SELECTED', 'ADDED_TO_CART']);
     expect(shop.selectedSize).toBe('M'); // S is sold out → first fallback
-    expect(shop.cart).toEqual([{ size: 'M', quantity: 1 }]);
+    expect(shop.cart).toEqual([{ ref: FAKE_REF, size: 'M', quantity: 1 }]);
   });
 
   it('product: no wanted size available → FAIL with what was available', async () => {
@@ -48,13 +48,55 @@ describe('executeStep', () => {
     expect(r.events.at(-1)).toMatchObject({ type: 'FAIL', code: 'INTERNAL', reason: 'boom' });
   });
 
-  it('cart: reports the quantity the shop accepted', async () => {
+  const cartCmd = (quantity = 1) => ({ type: 'cart' as const, ref: FAKE_REF, size: 'M', quantity });
+
+  it('cart: verifies the cart, reports the quantity the shop accepted, goes to checkout', async () => {
     const shop = new FakeShop({ maxQuantity: 2 });
-    shop.cart = [{ size: 'M', quantity: 1 }];
+    shop.cart = [{ ref: FAKE_REF, size: 'M', quantity: 1 }];
     shop.page = 'cart';
-    const r = await executeStep(shop.driver, { type: 'cart', size: 'M', quantity: 5 }, deps());
-    expect(r.events[0]).toEqual({ type: 'QUANTITY_SET', requested: 5, actual: 2 });
+    const r = await executeStep(shop.driver, cartCmd(5), deps());
+    expect(r.events).toEqual([
+      { type: 'CART_CHECKED', verified: true, otherLines: 0 },
+      { type: 'QUANTITY_SET', requested: 5, actual: 2 },
+      { type: 'CHECKOUT_REQUESTED' },
+    ]);
     expect(r.expectNavigation).toBe(true);
+  });
+
+  it('cart: quantity already right → no quantity change', async () => {
+    const shop = new FakeShop();
+    shop.cart = [{ ref: FAKE_REF, size: 'M', quantity: 1 }];
+    const r = await executeStep(shop.driver, cartCmd(), deps());
+    expect(r.events.map((e) => e.type)).toEqual(['CART_CHECKED', 'CHECKOUT_REQUESTED']);
+    expect(shop.calls.some((c) => c.startsWith('setQuantity'))).toBe(false);
+  });
+
+  it('cart: counts other lines (other products, or our product in another size)', async () => {
+    const shop = new FakeShop();
+    shop.cart = [
+      { ref: { productId: '5' }, size: 'S', quantity: 1 },
+      { ref: FAKE_REF, size: 'L', quantity: 1 },
+      { ref: FAKE_REF, size: 'M', quantity: 1 },
+    ];
+    const r = await executeStep(shop.driver, cartCmd(), deps());
+    expect(r.events[0]).toEqual({ type: 'CART_CHECKED', verified: true, otherLines: 2 });
+  });
+
+  it('cart: our item missing from a readable cart → FAIL (add-to-cart silently failed)', async () => {
+    const shop = new FakeShop();
+    shop.cart = [{ ref: { productId: '5' }, size: 'S', quantity: 1 }];
+    const r = await executeStep(shop.driver, cartCmd(), deps());
+    expect(r.events.at(-1)).toMatchObject({ type: 'FAIL', code: 'STEP_FAILED' });
+    expect(shop.calls).not.toContain('goToCheckout');
+  });
+
+  it('cart: unreadable cart → unverified, but continues (the pay guard stops later)', async () => {
+    const shop = new FakeShop({ cartReadable: false });
+    const r = await executeStep(shop.driver, cartCmd(), deps());
+    expect(r.events).toEqual([
+      { type: 'CART_CHECKED', verified: false, otherLines: 0 },
+      { type: 'CHECKOUT_REQUESTED' },
+    ]);
   });
 
   it('checkout: does applicable tasks, continues, then reports PAY_READY on the last page', async () => {

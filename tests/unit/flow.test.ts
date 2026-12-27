@@ -7,11 +7,13 @@ import {
   type FlowContext,
 } from '../../src/core/flow';
 import type { Run } from '../../src/core/fsm';
+import { FAKE_REF } from '../helpers/fake-shop';
 import { makeRun, T0 } from '../helpers/runs';
 
 const ctx = (over: Partial<FlowContext> = {}): FlowContext => ({
   page: 'product',
   productUrl: 'https://shop.test/product/1',
+  product: FAKE_REF,
   cartUrl: 'https://shop.test/cart',
   sizes: ['M', 'L'],
   quantity: 1,
@@ -25,8 +27,9 @@ const at = (state: Run['state'], over: Partial<Run> = {}): Run => ({
 });
 
 describe('stopReason (the place-order guard)', () => {
+  const CLEAN = { verified: true, otherLines: 0 };
   const ready = (policy: Run['policy'], extra: Partial<Run> = {}) =>
-    at('READY_TO_PAY', { policy, ...extra });
+    at('READY_TO_PAY', { policy, cart: CLEAN, ...extra });
 
   it('health checks never place orders, whatever the toggles say', () => {
     expect(
@@ -49,6 +52,17 @@ describe('stopReason (the place-order guard)', () => {
   });
   it('only dryRun off + autoPlace on allows clicking', () => {
     expect(stopReason(ready({ dryRun: false, autoPlaceOrder: true }))).toBeNull();
+  });
+  it('auto-place needs a verified cart that holds only our item, in the wanted quantity', () => {
+    const p = { dryRun: false, autoPlaceOrder: true };
+    expect(stopReason(ready(p, { cart: undefined }))).toBe('cartUnverified');
+    expect(stopReason(ready(p, { cart: { verified: false, otherLines: 0 } }))).toBe(
+      'cartUnverified',
+    );
+    expect(stopReason(ready(p, { cart: { verified: true, otherLines: 1 } }))).toBe('cartNotClean');
+    expect(stopReason(ready(p, { quantity: { requested: 1, actual: 2 } }))).toBe('cartNotClean');
+    // Shop limited the quantity: fine, continue with what it allowed.
+    expect(stopReason(ready(p, { quantity: { requested: 3, actual: 2 } }))).toBeNull();
   });
 });
 
@@ -86,7 +100,10 @@ describe('decideNext', () => {
     expect(decideNext(at('READY_TO_PAY'), page, T0)).toMatchObject({
       command: { type: 'stopAtPay', reason: 'dryRun' },
     });
-    const allowed = at('READY_TO_PAY', { policy: { dryRun: false, autoPlaceOrder: true } });
+    const allowed = at('READY_TO_PAY', {
+      policy: { dryRun: false, autoPlaceOrder: true },
+      cart: { verified: true, otherLines: 0 },
+    });
     expect(decideNext(allowed, page, T0)).toMatchObject({ command: { type: 'placeOrder' } });
   });
 

@@ -26,7 +26,7 @@ committed. Look a file over before sending it to anyone.
 
 ## Zara: product page (needed now)
 
-First set your region: `await qs.setShop('zara', { baseUrl: 'https://www.zara.com/cz/en/' })`
+First set your region: `await qs.setShop('zara', { baseUrl: 'https://www.zara.com/sk/sk/' })`
 (use your own country/language).
 
 1. **In-stock product, nothing clicked yet.** Open a basic product with all sizes available
@@ -52,16 +52,33 @@ First set your region: `await qs.setShop('zara', { baseUrl: 'https://www.zara.co
    whatever it shows.
 7. Run `await qs.sizes()` on the in-stock product and send the result.
 
-## Zara: cart and checkout (next steps)
+## Zara: cart page (needed now)
 
-Same idea, always masked. Instructions follow with those steps.
+Cart captures are masked automatically (letters → `x`, digits → `0`), so your name and address
+don't leak. The structure and attributes, which are what I need, stay intact.
+
+1. Put **two different products** in the cart, one of them with quantity 2. Open the cart
+   (`…/sk/sk/shop/cart`) and wait until it has rendered.
+   - `await qs.probe()`, then send the table.
+   - `copy(await qs.capture())` → `cart-two-items.html`
+2. Click **+** on one line, wait, then send `copy(await qs.capture())` → `cart-after-plus.html`.
+   If the quantity is a dropdown instead of +/−, say so.
+3. Remove everything, then capture the **empty cart** → `cart-empty.html`.
+4. Tell me what **Pokračovať** (Continue) does: does it go straight to a checkout page, and
+   what is that page's URL (path only, e.g. `…/shop/checkout/shipping`)? Does it open a popup
+   first, or ask anything (gift wrap, login)?
+5. If clicking a line's trash icon asks "are you sure?", say so.
+
+## Zara: checkout (next step)
+
+Same idea, always masked. Instructions follow with that step.
 
 ## Updating a selector
 
 1. In `src/shops/zara/selectors.ts`, add the new selector as the **first** candidate of the
    key (keep the old ones as fallbacks). Prefer `data-qa-*`, then `aria-*`/`role`, then
    classes. Avoid generated class names (random-looking suffixes).
-2. Bump `version`; set `lastVerified` (date) and `verifiedOn` (region, e.g. `cz/en`).
+2. Bump `version`; set `lastVerified` (date) and `verifiedOn` (region, e.g. `sk/sk`).
 3. `npm run build`, click ↻ on the extension card, reload the shop tab, `await qs.probe()`.
 4. Add the capture as a test fixture if it helps (a sanitized copy outside `private/`).
 

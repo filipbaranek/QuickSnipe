@@ -2,16 +2,17 @@
 // drives the page through the shop's PageDriver and returns the resulting FSM events.
 // Shop-agnostic: it only knows the PageDriver interface.
 
+import { checkCart } from './cart';
 import { DriverError } from './errors';
 import type { RunEvent, StepStatus, StopReason } from './fsm';
 import type { Logger } from './log';
 import type { PageDriver } from './adapter';
 import { pickSize } from './sizes';
-import type { CheckoutTask, DeliveryPref, FailureCode, StepOutcome } from './types';
+import type { CheckoutTask, DeliveryPref, FailureCode, ProductRef, StepOutcome } from './types';
 
 export type StepCommand =
   | { type: 'product'; sizes: string[]; maxPrice?: number | undefined }
-  | { type: 'cart'; size: string; quantity: number }
+  | { type: 'cart'; ref?: ProductRef | undefined; size: string; quantity: number }
   | {
       type: 'checkout';
       done: Partial<Record<CheckoutTask, StepStatus>>;
@@ -111,10 +112,19 @@ async function run(
     }
 
     case 'cart': {
-      if (cmd.quantity > 1) {
+      const target = { ref: cmd.ref, size: cmd.size };
+      const check = checkCart(await driver.readCart(), target);
+      if (check.verified && !check.target) {
+        fail('STEP_FAILED', `our item (size ${cmd.size}) is not in the cart`);
+      }
+      events.push({ type: 'CART_CHECKED', verified: check.verified, otherLines: check.otherLines });
+
+      // Unknown line (unverified cart) → assume the 1 piece we just added.
+      const current = check.target?.quantity ?? 1;
+      if (current !== cmd.quantity) {
         const actual = driver.setQuantity
-          ? await driver.setQuantity({ size: cmd.size, quantity: cmd.quantity })
-          : 1;
+          ? await driver.setQuantity(target, cmd.quantity)
+          : current;
         events.push({ type: 'QUANTITY_SET', requested: cmd.quantity, actual });
       }
       await driver.goToCheckout();

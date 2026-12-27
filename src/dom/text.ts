@@ -5,6 +5,17 @@ export function textOf(el: Element | null | undefined): string {
   return raw.replace(/\s+/g, ' ').trim();
 }
 
+/** Text, else aria-label, else title: roughly what a screen reader announces. Lets text-based
+ *  selectors also find icon-only buttons (e.g. a trash icon with aria-label="Remove"). */
+export function labelOf(el: Element | null | undefined): string {
+  if (!el) return '';
+  return (
+    textOf(el) ||
+    (el.getAttribute('aria-label') ?? '').trim() ||
+    (el.getAttribute('title') ?? '').trim()
+  );
+}
+
 const fold = (s: string) =>
   s
     .normalize('NFD')

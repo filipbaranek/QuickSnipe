@@ -4,20 +4,20 @@ Status: **draft, awaiting approval**. Nothing is implemented yet.
 
 ## 0. Assumed answers (correct me if wrong)
 
-| #   | Topic             | Assumption                                                                                                                                                              |
-| --- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Zara URL / locale | Configurable **per shop** (`shops.zara.baseUrl`, e.g. `https://www.zara.com/cz/en/`). Text-based sanity checks use per-locale word lists, also in the Zara settings.    |
-| 2   | Address / card    | Picked by a user-set hint (address name substring, card last 4). If empty → use whatever Zara pre-selects.                                                              |
-| 3   | Delivery          | Configurable per shop: method (`home` / `store` / `pickupPoint`) + optional option label. Default `home`.                                                               |
-| 4   | CVV               | Encrypted vault is built, used only if the checkout page actually asks for CVV.                                                                                         |
-| 5   | Colour            | Watched item = product + colour (`v1` param) + ordered size list.                                                                                                       |
-| 6   | Multiple restocks | Separate orders, **one checkout at a time** (queue).                                                                                                                    |
-| 7   | Price guard       | Optional `maxPrice` per item; flow aborts if price is higher.                                                                                                           |
-| 8   | Quantity          | Adjusted in cart; if limited by the shop → continue with allowed amount + notify.                                                                                       |
-| 9   | Polling           | Default 60 s, minimum 30 s (MV3 `chrome.alarms` floor), ±20 % jitter, exponential back-off on errors (×2, cap 15 min). Purchase runs in a dedicated **foreground** tab. |
-| 10  | Full check        | Removes only the item it added; refuses to start if reference product is already in cart.                                                                               |
-| 11  | Timed drop        | Interface prepared, not implemented.                                                                                                                                    |
-| 12  | Bundler           | **esbuild** (reasoning in §2).                                                                                                                                          |
+| #   | Topic             | Assumption                                                                                                                                                                             |
+| --- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Zara URL / locale | Configurable **per shop** (`shops.zara.baseUrl`, default `https://www.zara.com/sk/sk/`: Slovakia, EUR). Text-based sanity checks use per-locale word lists, also in the Zara settings. |
+| 2   | Address / card    | Picked by a user-set hint (address name substring, card last 4). If empty → use whatever Zara pre-selects.                                                                             |
+| 3   | Delivery          | Configurable per shop: method (`home` / `store` / `pickupPoint`) + optional option label. Default `home`.                                                                              |
+| 4   | CVV               | Encrypted vault is built, used only if the checkout page actually asks for CVV.                                                                                                        |
+| 5   | Colour            | Watched item = product + colour (`v1` param) + ordered size list.                                                                                                                      |
+| 6   | Multiple restocks | Separate orders, **one checkout at a time** (queue).                                                                                                                                   |
+| 7   | Price guard       | Optional `maxPrice` per item; flow aborts if price is higher.                                                                                                                          |
+| 8   | Quantity          | Adjusted in cart; if limited by the shop → continue with allowed amount + notify.                                                                                                      |
+| 9   | Polling           | Default 60 s, minimum 30 s (MV3 `chrome.alarms` floor), ±20 % jitter, exponential back-off on errors (×2, cap 15 min). Purchase runs in a dedicated **foreground** tab.                |
+| 10  | Full check        | Removes only the item it added; refuses to start if reference product is already in cart.                                                                                              |
+| 11  | Timed drop        | Added to scope (step 3f), see §6.                                                                                                                                                      |
+| 12  | Bundler           | **esbuild** (reasoning in §2).                                                                                                                                                         |
 
 ---
 
@@ -127,7 +127,7 @@ interface Settings {
 // src/shops/zara/settings.ts
 interface ZaraSettings {
   enabled: boolean;
-  baseUrl: string; // e.g. https://www.zara.com/cz/en/ — must match manifest host permission
+  baseUrl: string; // default https://www.zara.com/sk/sk/ — must match manifest host permission
   locale: string; // 'en' | 'cs' | …  selects text word-lists
   referenceProductUrl: string; // for health checks
   delivery: { method: 'home' | 'store' | 'pickupPoint'; optionLabel?: string };
@@ -235,7 +235,7 @@ type StepOutcome =
 
 ```ts
 type TriggerConfig = { kind: 'restock' } | { kind: 'onPageOpen' };
-// later: | { kind: 'timedDrop'; at: string /* ISO */; leadSec: number }
+// step 3f: | { kind: 'timedDrop'; at: string /* ISO */; leadSec: number; refreshSec: number; windowMin: number }
 
 interface Trigger<C extends TriggerConfig = TriggerConfig> {
   kind: C['kind'];
@@ -247,7 +247,12 @@ interface Trigger<C extends TriggerConfig = TriggerConfig> {
 
 - **restock:** the scheduler keeps a `nextDueAt` for each item and reschedules a single `chrome.alarms` alarm for the earliest one. A check calls `stockApi` first. If the API is missing or its response fails validation, the check loads the product page in an inactive tab, reads `getSizes()` and closes the tab. The trigger fires when any size in the item's list is available.
 - **onPageOpen:** the content script reports `pageOpened(url, kind)`. If the page matches an enabled item with this trigger, the flow runs in that same tab.
-- **timedDrop (later):** an alarm at `at - leadSec`, then fast polling for a short window. Only the config type and a registry entry need adding.
+- **timedDrop (step 3f):** for a drop at a known time. The restock poll (≥ 30 s, default 60 s) is the wrong tool there: it would be on average ~30 s and at worst over a minute late. Instead:
+  - An alarm at `at − leadSec` (default 2 min) opens the product page in a **foreground** tab, so you can see it and the page is loaded and logged in.
+  - At `at` exactly, measured by a timer in the live worker rather than an alarm, which may fire late, the tab reloads. It then reloads every `refreshSec` (default 5 s, minimum 3 s, ± jitter) until a wanted size is available. At that point the purchase runs in the same tab.
+  - The burst stops after `windowMin` (default 10 min, maximum 30) or once the run starts. It is a one-shot: afterwards the trigger is spent.
+  - This is what a person refreshing at a drop does, bounded in time. If the shop shows a queue or waiting room, the tab waits in it like you would. Nothing bypasses it.
+  - The computer's clock must be right (NTP), since `at` is compared with the system time.
 
 **Arming:** an item with the `restock` trigger only becomes **ARMED** after a quick health check passes, either from the last 24 h with an unchanged fingerprint, or a new one. If the check fails, the item goes to **ARM_FAILED** and you get a notification.
 
@@ -277,7 +282,11 @@ any state ──FAIL(reason) / TIMEOUT / PAGE(login|unknown) / USER_ABORT──�
 - Every transition appends `{at, from, to, event, detail}` to `run.history`. The popup and the copied report show this history.
 - **Resuming across navigations:** after each page load the content script sends `pageReady(kind)`. The orchestrator looks up the active Run for that tab and sends the next command for the current state.
 - **Timeouts:** each step has a timeout (default 20 s) and the whole run has a budget (default 4 min). A **retry** of an idempotent step, such as re-detecting the page or re-selecting a size, happens at most twice.
-- **Place-order guard:** the core clicks only if `autoPlaceOrder && !dryRun && run.purpose !== 'healthCheck'` holds and the price is still ≤ `maxPrice`. Drivers never decide this themselves.
+- **Place-order guard (`flow.stopReason`):** the core clicks only if `autoPlaceOrder && !dryRun && run.purpose !== 'healthCheck'` holds, the price is still ≤ `maxPrice`, and the **cart check** passed. Drivers never decide this themselves.
+  - **Cart check:** on the cart page, every line is read (product and colour from its link, size, quantity). The run records `CART_CHECKED {verified, otherLines}`.
+  - Auto-place requires a verified cart containing only our item, at no more than the wanted quantity. Otherwise the run stops at pay with `cartUnverified` or `cartNotClean`.
+  - If the shop caps the quantity lower than wanted, the run continues with what it allowed and notifies you.
+  - If the cart is readable and our item is missing, the run fails: add-to-cart silently didn't work.
 
 ## 8. Selector manifest (one per shop)
 
@@ -286,7 +295,7 @@ any state ──FAIL(reason) / TIMEOUT / PAGE(login|unknown) / USER_ABORT──�
 export const zaraSelectors = defineManifest({
   version: 1,
   lastVerified: '2026-12-26',
-  verifiedOn: 'cz/en',
+  verifiedOn: 'sk/sk',
   status: 'UNVERIFIED', // until you send real HTML
   pages: {
     product: {

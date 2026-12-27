@@ -56,7 +56,7 @@ QuickSnipe debug commands (await the async ones):
   Settings:
     await qs.settings()
     await qs.set({ dryRun: true, autoPlaceOrder: false, pollIntervalSec: 60, logLevel: 'debug' })
-    await qs.setShop('zara', { baseUrl: 'https://www.zara.com/cz/en/' })
+    await qs.setShop('zara', { baseUrl: 'https://www.zara.com/sk/sk/' })
   Vault: qs.vault.status() / create(pw, cvv) / unlock(pw) / lock() / destroy() / hasCvv()
   Other: qs.logs(50) · qs.storage() · qs.demoRun()
 `;

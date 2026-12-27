@@ -3,6 +3,7 @@
 // - one run at a time (shops share one cart per account, so parallel checkouts would mix)
 // - watchdog for time budgets, tab-closed handling, and item status updates after a run
 
+import { STOP_TEXTS } from '../core/stop-reasons';
 import type { AnyShopAdapter } from '../core/adapter';
 import { NavigatedAwayError } from '../core/errors';
 import type { FlowContext } from '../core/flow';
@@ -60,6 +61,7 @@ export async function contextFor(itemId: string, shopId: string): Promise<RunCon
     settings,
     flow: {
       productUrl: item.url,
+      product: item.product,
       cartUrl: adapter.cartUrl(shop),
       sizes: item.sizes,
       quantity: item.quantity,
@@ -256,23 +258,25 @@ export async function abortRun(runId: string, reason = 'stopped by you'): Promis
 
 /** Notifications + watch-item status after a state change. */
 async function afterChange(prev: Run, next: Run, c: RunContext): Promise<void> {
-  if (prev.state === next.state) return;
   const label = c.item.label;
   const tabId = next.tabId;
-  const size = next.size ? `size ${next.size}` : '';
+  const q = next.quantity;
+  if (q && q.actual < q.requested && prev.quantity?.actual !== q.actual) {
+    await notify(
+      'info',
+      `Quantity limited: ${label}`,
+      `The shop accepted ${q.actual} of ${q.requested} pieces; continuing with ${q.actual}.`,
+      { tabId },
+    );
+  }
+  if (prev.state === next.state) return;
+  const size = next.size ? `Size ${next.size}. ` : '';
   switch (next.state) {
-    case 'STOPPED_AT_PAY':
-      await notify(
-        'readyToPay',
-        next.stopReason === 'dryRun'
-          ? `Dry run reached payment: ${label}`
-          : `Ready to pay: ${label}`,
-        next.stopReason === 'dryRun'
-          ? `${size}. Nothing was ordered. The item is in your cart.`
-          : `${size}. Review the order and click the highlighted button.`,
-        { tabId },
-      );
+    case 'STOPPED_AT_PAY': {
+      const t = STOP_TEXTS[next.stopReason ?? 'autoPlaceOff'];
+      await notify('readyToPay', `${t.title}: ${label}`, `${size}${t.message}`, { tabId });
       break;
+    }
     case 'ORDER_SUBMITTED':
       await notify(
         'readyToPay',
@@ -285,7 +289,7 @@ async function afterChange(prev: Run, next: Run, c: RunContext): Promise<void> {
       await notify(
         'success',
         `Order placed: ${label}`,
-        `${size}. The item was switched off in the watch list.`,
+        `${size}The item was switched off in the watch list.`,
         { tabId },
       );
       break;
