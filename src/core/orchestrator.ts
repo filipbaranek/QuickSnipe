@@ -3,6 +3,7 @@
 // All I/O is injected (like passing an interface pointer), so this runs unchanged in the
 // service worker and in unit tests with a simulated shop.
 
+import { NavigatedAwayError } from './errors';
 import { decideNext, withAttempt, type FlowContext } from './flow';
 import { isTerminal, transitionAll, type Run, type RunEvent } from './fsm';
 import type { Logger } from './log';
@@ -43,7 +44,7 @@ export async function onPageReady(
       case 'done':
         return { status: 'finished', run: cur };
       case 'wait':
-        io.log?.debug(`run ${cur.id} waiting: ${d.why}`);
+        io.log?.debug(`run ${cur.id.slice(0, 8)} waiting: ${d.why}`);
         return { status: 'waiting', run: cur, why: d.why };
       case 'fail':
         cur = await apply(cur, [{ type: 'FAIL', code: d.code, reason: d.reason }], io);
@@ -51,17 +52,25 @@ export async function onPageReady(
       case 'navigate':
         cur = withAttempt(cur, d.attemptKey);
         await io.persist(cur);
-        io.log?.info(`run ${cur.id}: navigate → ${d.url}`);
+        io.log?.info(`run ${cur.id.slice(0, 8)}: navigate → ${d.url}`);
         await io.navigate(d.url);
         return { status: 'navigating', run: cur };
       case 'execute': {
         cur = withAttempt(cur, d.attemptKey);
         await io.persist(cur);
-        io.log?.info(`run ${cur.id}: step ${d.command.type} on ${page}`);
+        io.log?.info(`run ${cur.id.slice(0, 8)}: step ${d.command.type} on ${page}`);
         let result: StepResult;
         try {
           result = await io.execute(d.command);
         } catch (e) {
+          if (e instanceof NavigatedAwayError) {
+            // The page navigated before the step could reply. For the pay click we must assume
+            // it happened (never click twice); other steps are simply re-decided on the next page.
+            if (d.command.type === 'placeOrder') {
+              cur = await apply(cur, [{ type: 'ORDER_SUBMITTED' }], io);
+            }
+            return { status: 'navigating', run: cur };
+          }
           const reason = `content script unreachable: ${e instanceof Error ? e.message : String(e)}`;
           cur = await apply(cur, [{ type: 'FAIL', code: 'TAB_CLOSED', reason }], io);
           return { status: 'finished', run: cur };

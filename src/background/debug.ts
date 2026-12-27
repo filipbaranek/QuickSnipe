@@ -1,11 +1,175 @@
-// `qs` debug handle for the service-worker DevTools console (brave://extensions → "service
-// worker"). Lets you poke the core before the UI exists. Output is redacted like logs.
+// `qs` debug handle for the service-worker DevTools console (brave://extensions → QuickSnipe →
+// "service worker"). Until the popup/options UI exists, this is how you drive the extension.
+// Type `qs.help()` for the list. Output is redacted like the logs.
 
 import { createRun, transitionAll, type RunEvent } from '../core/fsm';
-import { logBuffer, redactor, runs, settingsRepo, vault } from './services';
+import {
+  WatchItemSchema,
+  type GeneralSettings,
+  type TriggerKind,
+  type WatchItem,
+} from '../core/settings/schema';
+import { readShopSettings, writeShopSettings } from '../core/settings/shop';
+import { findAdapter, getAdapter, SHOPS } from '../shops/registry';
+import { abortRun, startRun } from './runtime';
+import { items, logBuffer, redactor, runs, settingsRepo, vault } from './services';
+import { sendToTab } from './tabs';
+import { arm, checkNow, pause } from './watcher';
+
+/* eslint-disable no-console -- this module exists to print to the console */
+
+/** The shop tab you're looking at (or the most recently used one). */
+async function shopTab(): Promise<number> {
+  const tabs = await chrome.tabs.query({ url: SHOPS.flatMap((a) => [...a.hostPatterns]) });
+  const pick =
+    tabs.find((t) => t.active) ??
+    [...tabs].sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0))[0];
+  if (pick?.id === undefined) throw new Error('Open a shop page (e.g. a Zara product page) first.');
+  return pick.id;
+}
+
+async function findItem(idOrLabel: string): Promise<WatchItem> {
+  const { settings } = await settingsRepo.load();
+  const item = settings.watchList.find(
+    (i) => i.id === idOrLabel || i.id.startsWith(idOrLabel) || i.label === idOrLabel,
+  );
+  if (!item) throw new Error(`no watch item "${idOrLabel}" (see qs.items())`);
+  return item;
+}
+
+const HELP = `
+QuickSnipe debug commands (await the async ones):
+  Pages (uses the shop tab you're looking at):
+    await qs.probe()               which selectors match on the current page
+    copy(JSON.stringify(await qs.probe(), null, 1))   … copied, to send
+    copy(await qs.capture())       copy a cleaned HTML snapshot (text masked except product pages)
+    copy(await qs.capture(false))  … without masking (only for pages without personal data!)
+    await qs.sizes()               read name, price and sizes like a stock check would
+  Watch list:
+    await qs.addItem(url, ['M','L'], { triggers: ['restock','onPageOpen'], maxPrice: 1000 })
+    await qs.items()               list items + status
+    await qs.removeItem(id)
+    await qs.arm(id) / qs.pause(id) / qs.checkNow(id) / qs.start(id)
+  Runs:
+    await qs.runs()                active + recent runs (with transition history)
+    await qs.abort()               stop all active runs (or qs.abort(runId))
+  Settings:
+    await qs.settings()
+    await qs.set({ dryRun: true, autoPlaceOrder: false, pollIntervalSec: 60, logLevel: 'debug' })
+    await qs.setShop('zara', { baseUrl: 'https://www.zara.com/cz/en/' })
+  Vault: qs.vault.status() / create(pw, cvv) / unlock(pw) / lock() / destroy() / hasCvv()
+  Other: qs.logs(50) · qs.storage() · qs.demoRun()
+`;
 
 export const debugApi = {
+  help: () => console.info(HELP),
+
+  // ---- pages ----
+  probe: async () => {
+    const r = await sendToTab(await shopTab(), 'content.probe', {});
+    console.table(
+      r.entries.map((e) => ({
+        key: e.key,
+        ok: e.count > 0 ? '✓' : e.optional ? '–' : '✗',
+        candidate: e.candidateIndex,
+        count: e.count,
+        visible: e.visibleCount,
+        selector: e.selectorUsed ?? '',
+        text: e.sampleText ?? '',
+      })),
+    );
+    return r; // copy(JSON.stringify(await qs.probe(), null, 1)) to send it
+  },
+  capture: async (mask?: boolean) => {
+    const r = await sendToTab(await shopTab(), 'content.capture', { mask });
+    console.info(
+      `Captured "${r.kind}" page: ${Math.round(r.bytes / 1024)} kB, text masked: ${r.masked}. ` +
+        'Wrap in copy(…) to put it on the clipboard.',
+    );
+    return r.html;
+  },
+  sizes: async () => sendToTab(await shopTab(), 'content.sizes', {}),
+
+  // ---- watch list ----
+  addItem: async (
+    url: string,
+    sizes: string[],
+    opts: { quantity?: number; maxPrice?: number; triggers?: TriggerKind[]; label?: string } = {},
+  ) => {
+    const adapter = findAdapter(url);
+    if (!adapter) throw new Error('no shop adapter for this URL');
+    const u = new URL(url);
+    const ref = adapter.parseProductRef(u);
+    if (!ref) throw new Error('not a product URL');
+    const item = WatchItemSchema.parse({
+      id: crypto.randomUUID(),
+      shopId: adapter.id,
+      url,
+      product: ref,
+      label: opts.label ?? adapter.labelFromUrl(u),
+      sizes,
+      quantity: opts.quantity ?? 1,
+      maxPrice: opts.maxPrice,
+      triggers: (opts.triggers ?? ['restock']).map((kind) => ({ kind })),
+      createdAt: Date.now(),
+    });
+    await settingsRepo.update((s) => ({ ...s, watchList: [...s.watchList, item] }));
+    return item;
+  },
+  items: async () => {
+    const { settings } = await settingsRepo.load();
+    const st = await items.all();
+    console.table(
+      settings.watchList.map((i) => ({
+        id: i.id.slice(0, 8),
+        label: i.label,
+        sizes: i.sizes.join(' > '),
+        triggers: i.triggers.map((t) => t.kind).join(', '),
+        enabled: i.enabled,
+        status: st[i.id]?.status ?? '?',
+        next: st[i.id]?.nextDueAt ? new Date(st[i.id]?.nextDueAt ?? 0).toLocaleTimeString() : '',
+        message: st[i.id]?.message ?? '',
+      })),
+    );
+    return settings.watchList;
+  },
+  removeItem: async (id: string) => {
+    const item = await findItem(id);
+    await settingsRepo.update((s) => ({
+      ...s,
+      watchList: s.watchList.filter((i) => i.id !== item.id),
+    }));
+  },
+  arm: async (id: string) => arm((await findItem(id)).id),
+  pause: async (id: string) => pause((await findItem(id)).id),
+  checkNow: async (id: string) => checkNow((await findItem(id)).id),
+  start: async (id: string) => startRun(await findItem(id), { trigger: 'manual' }),
+
+  // ---- runs ----
+  runs: async () => ({ active: await runs.active(), recent: await runs.recent() }),
+  abort: async (runId?: string) => {
+    const ids = runId ? [runId] : (await runs.active()).map((r) => r.id);
+    for (const id of ids) await abortRun(id);
+    return ids.length;
+  },
+
+  // ---- settings ----
   settings: () => settingsRepo.load(),
+  set: (patch: Partial<GeneralSettings>) =>
+    settingsRepo.update((s) => ({ ...s, general: { ...s.general, ...patch } })),
+  setShop: async (shopId: string, patch: Record<string, unknown>) => {
+    const adapter = getAdapter(shopId);
+    if (!adapter) throw new Error(`unknown shop "${shopId}"`);
+    return settingsRepo.update((s) => {
+      const cur = readShopSettings(s, shopId, adapter.settings.schema).value as Record<
+        string,
+        unknown
+      >;
+      return writeShopSettings(s, shopId, adapter.settings.schema, { ...cur, ...patch });
+    });
+  },
+
+  // ---- vault ----
   vault: {
     status: () => vault.status(),
     create: (password: string, cvv?: string) => vault.create(password, cvv ? { cvv } : {}),
@@ -15,8 +179,9 @@ export const debugApi = {
     /** Only tells you whether a CVV is available, never the value. */
     hasCvv: async () => (await vault.get('cvv')) !== undefined,
   },
+
+  // ---- other ----
   logs: (n = 50) => logBuffer.toArray().slice(-n),
-  runs: async () => ({ active: await runs.active(), recent: await runs.recent() }),
   /** Raw storage contents, redacted (the decrypted vault shows as [REDACTED]). */
   storage: async () =>
     redactor.value({
@@ -52,7 +217,6 @@ export const debugApi = {
       { type: 'STOPPED_AT_PAY', reason: 'dryRun' },
     ];
     const { run: end, errors } = transitionAll(run, events, now);
-    // eslint-disable-next-line no-console -- debug helper meant for the console
     console.table(end.history.map((h) => ({ from: h.from, to: h.to, event: h.event })));
     return { finalState: end.state, errors };
   },

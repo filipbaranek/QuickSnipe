@@ -4,6 +4,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { FlowContext } from '../../src/core/flow';
 import type { Run } from '../../src/core/fsm';
+import { NavigatedAwayError } from '../../src/core/errors';
 import { onPageReady, type OrchestratorIO, type PageOutcome } from '../../src/core/orchestrator';
 import { executeStep } from '../../src/core/steps';
 import { FakeShop } from '../helpers/fake-shop';
@@ -111,6 +112,59 @@ describe('orchestrator simulation', () => {
     };
     const out = await onPageReady(makeRun(), 'product', CTX, io);
     expect(out.run.failure?.code).toBe('TAB_CLOSED');
+  });
+
+  it('lost reply after a navigating step: run continues on the next page', async () => {
+    const shop = new FakeShop();
+    shop.page = 'cart';
+    const run = { ...makeRun(), state: 'IN_CART' as const, size: 'M' };
+    const io: OrchestratorIO = {
+      now: () => T0,
+      execute: async (cmd) => {
+        await executeStep(shop.driver, cmd, {
+          getCvv: () => Promise.resolve(null),
+          highlight: vi.fn(),
+        });
+        throw new NavigatedAwayError('message port closed'); // page unloaded before replying
+      },
+      navigate: () => Promise.resolve(),
+      persist: () => Promise.resolve(),
+    };
+    const out = await onPageReady(run, 'cart', CTX, io);
+    expect(out.status).toBe('navigating');
+    expect(out.run.state).toBe('IN_CART'); // no events were received…
+    const next = await onPageReady(out.run, 'checkout-address', CTX, io);
+    expect(next.run.state).toBe('CHECKOUT'); // …but the next page report moves it on
+  });
+
+  it('pay is clicked at most once, even if its reply is lost', async () => {
+    const shop = new FakeShop();
+    shop.page = 'checkout-review';
+    let clicks = 0;
+    const io: OrchestratorIO = {
+      now: () => T0,
+      execute: (cmd) => {
+        if (cmd.type === 'placeOrder') clicks++;
+        return Promise.reject(new NavigatedAwayError('port closed'));
+      },
+      navigate: () => Promise.resolve(),
+      persist: () => Promise.resolve(),
+    };
+    const ready = {
+      ...makeRun({ policy: { dryRun: false, autoPlaceOrder: true } }),
+      state: 'READY_TO_PAY' as const,
+    };
+    const out = await onPageReady(ready, 'checkout-review', CTX, io);
+    expect(out.run.state).toBe('ORDER_SUBMITTED'); // assumed clicked
+    // Same page reported again (e.g. 3-D Secure overlay): never clicks again.
+    const again = await onPageReady(
+      { ...out.run, state: 'READY_TO_PAY' },
+      'checkout-review',
+      CTX,
+      io,
+    );
+    expect(again.status).toBe('waiting');
+    expect(clicks).toBe(1);
   });
 
   it('persists after every change (so a worker restart can resume)', async () => {

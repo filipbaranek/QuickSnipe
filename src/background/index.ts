@@ -2,14 +2,17 @@
 // Chrome starts it on demand for events and kills it when idle, so every listener must be
 // registered synchronously at top level on each start (like connecting signals before exec()).
 
-import { GeneralSettingsSchema } from '../core/settings/schema';
 import type { VaultReply } from '../core/messages';
 import type { Result } from '../core/result';
-import type { VaultError, VaultStatus } from '../storage/vault-service';
+import { GeneralSettingsSchema } from '../core/settings/schema';
 import { KEYS } from '../storage/keys';
+import type { VaultError, VaultStatus } from '../storage/vault-service';
 import { debugApi } from './debug';
+import { onNotificationClicked } from './notifications';
 import { installRouter } from './router';
+import { cvvForRun, handlePageReady, onTabRemoved, watchdog } from './runtime';
 import { init, log, logBuffer, setLogLevel, settingsRepo, vault } from './services';
+import { pollDue, POLL_ALARM, reconcile, WATCHDOG_ALARM } from './watcher';
 
 // Content scripts must never read session storage (it holds the decrypted vault).
 // TRUSTED_CONTEXTS is Chrome's default; set explicitly so it can't silently change.
@@ -17,6 +20,8 @@ void chrome.storage.session.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
 
 const vaultReply = (r: Result<VaultStatus, VaultError>): VaultReply =>
   r.ok ? { ok: true, status: r.value } : { ok: false, error: r.error };
+
+const logError = (what: string) => (e: unknown) => log.error(`${what} failed`, e);
 
 installRouter(
   {
@@ -29,16 +34,37 @@ installRouter(
     'vault.lock': async () => ({ status: await vault.lock() }),
     'vault.destroy': async () => ({ status: await vault.destroy() }),
     'logs.get': (m) => ({ entries: logBuffer.toArray().slice(-(m.limit ?? 200)) }),
+
+    // From content scripts. Acknowledge immediately; the flow continues asynchronously.
+    'page.ready': (m, sender) => {
+      const tabId = sender.tab?.id;
+      if (tabId !== undefined) {
+        void handlePageReady(tabId, m.url, m.kind).catch(logError('page handling'));
+      }
+      return { ack: true };
+    },
+    'vault.cvv': async (m, sender) => ({ cvv: await cvvForRun(m.runId, sender.tab?.id) }),
   },
   log,
 );
 
 chrome.runtime.onInstalled.addListener((details) => {
   log.info(`installed/updated (${details.reason}), v${chrome.runtime.getManifest().version}`);
-  void settingsRepo.load(); // writes defaults on first install, migrates on update
 });
 
-// Follow log-level changes made in the options page.
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === POLL_ALARM) void pollDue().catch(logError('stock polling'));
+  else if (alarm.name === WATCHDOG_ALARM) void watchdog().catch(logError('watchdog'));
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  void onTabRemoved(tabId).catch(logError('tab cleanup'));
+});
+
+chrome.notifications.onClicked.addListener(onNotificationClicked);
+
+// Settings changed (options page, popup, qs.*): follow the log level, re-sync item statuses.
+let reconcileTimer: ReturnType<typeof setTimeout> | undefined;
 chrome.storage.onChanged.addListener((changes, area) => {
   const change = changes[KEYS.settings];
   if (area !== 'local' || !change) return;
@@ -46,11 +72,17 @@ chrome.storage.onChanged.addListener((changes, area) => {
     (change.newValue as { general?: unknown } | undefined)?.general,
   );
   if (general.success) setLogLevel(general.data.logLevel);
+  clearTimeout(reconcileTimer);
+  reconcileTimer = setTimeout(() => void reconcile().catch(logError('reconcile')), 300);
 });
 
 (globalThis as unknown as { qs: typeof debugApi }).qs = debugApi;
 
-init().then(
-  () => log.info('service worker started'),
-  (e: unknown) => log.error('start-up failed', e),
-);
+init()
+  .then(async () => {
+    await settingsRepo.load(); // writes defaults on first install, migrates on update
+    await chrome.alarms.create(WATCHDOG_ALARM, { periodInMinutes: 1 });
+    await reconcile();
+    log.info('service worker started (type qs.help() in this console)');
+  })
+  .catch(logError('start-up'));

@@ -53,6 +53,27 @@ export class RunRepo {
     });
   }
 
+  /**
+   * Saves only if the run is still active. Used by the orchestrator after each step, so a run
+   * that was aborted (popup "stop", watchdog, tab closed) while a step was executing is not
+   * brought back by the step's late result. Returns false if the run is gone.
+   */
+  replaceIfActive(run: Run): Promise<boolean> {
+    return this.mutex.run(async () => {
+      const map = await this.activeMap();
+      if (!map[run.id]) return false;
+      if (isTerminal(run.state)) {
+        delete map[run.id];
+        const recent = (await this.recent()).filter((r) => r.id !== run.id);
+        await this.local.set(KEYS.recentRuns, [run, ...recent].slice(0, RECENT_RUNS_CAP));
+      } else {
+        map[run.id] = run;
+      }
+      await this.session.set(KEYS.activeRuns, map);
+      return true;
+    });
+  }
+
   /** Atomic read-modify-write of one run. Returns the updated run, or undefined if not active. */
   update(id: string, fn: (r: Run) => Run): Promise<Run | undefined> {
     return this.mutex.run(async () => {

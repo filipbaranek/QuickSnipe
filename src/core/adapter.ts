@@ -16,6 +16,8 @@ import type {
   StepOutcome,
 } from './types';
 import type { Result } from './result';
+import type { SelectorManifest } from './selectors';
+import type { FlowContext } from './flow';
 
 /** Describes one settings field so the options page can render it without shop-specific UI. */
 export interface FieldDescriptor {
@@ -41,7 +43,10 @@ export type ApiError =
 
 export interface StockApi<S> {
   /** Unofficial JSON endpoint. Validated with zod; any error → the core falls back to the DOM. */
-  fetchStock(ref: ProductRef, settings: S): Promise<Result<SizeOption[], ApiError>>;
+  fetchStock(
+    target: { url: string; ref: ProductRef },
+    settings: S,
+  ): Promise<Result<SizeOption[], ApiError>>;
 }
 
 export interface DriverContext {
@@ -50,18 +55,35 @@ export interface DriverContext {
   stepTimeoutMs: number;
 }
 
+/** Any adapter, with its settings type erased (for the registry). */
+export type AnyShopAdapter = ShopAdapter<unknown>;
+
 export interface ShopAdapter<S = unknown> {
   readonly id: ShopId;
   readonly displayName: string;
   /** Match patterns; must be covered by the manifest's host_permissions. */
   readonly hostPatterns: readonly string[];
   readonly settings: ShopSettingsDefinition<S>;
+  /** All selectors this shop uses (one manifest per shop). */
+  readonly selectors: SelectorManifest;
 
+  /** The shop's own on/off switch, read from its settings section. */
+  isEnabled(settings: S): boolean;
   matches(url: URL): boolean;
   /** Cheap guess from the URL alone; the driver confirms with detectPage(). */
   classifyUrl(url: URL, settings: S): PageKind;
   parseProductRef(url: URL): ProductRef | null;
   cartUrl(settings: S): string;
+  /** Short human label for a product URL when nothing better is known (e.g. from the slug). */
+  labelFromUrl(url: URL): string;
+  /** Maps shop settings to the shop-agnostic checkout preferences the flow engine needs. */
+  checkoutPrefs(settings: S): FlowContext['checkout'];
+  /** Visible words per text key for the configured site language (button labels etc.). */
+  localeTexts(settings: S): Readonly<Record<string, readonly string[]>>;
+  /** Shop-specific polling interval, if the shop settings override the general one. */
+  pollIntervalOverrideSec(settings: S): number | undefined;
+  /** Whether to try `stockApi` before reading the page. */
+  useStockApi(settings: S): boolean;
 
   stockApi?: StockApi<S> | undefined;
   createDriver(doc: Document, settings: S, ctx: DriverContext): PageDriver;
@@ -77,7 +99,8 @@ export interface PageDriver {
 
   // product page
   getProductInfo(): Promise<ProductInfo>;
-  getSizes(): Promise<SizeOption[]>;
+  /** `allowOpen`: may click a button that only opens the size selector (never adds to cart). */
+  getSizes(opts?: { allowOpen?: boolean }): Promise<SizeOption[]>;
   selectSize(label: string): Promise<void>;
   /** Resolves once the shop confirms the add (mini-cart, counter change, …). */
   addToCart(): Promise<void>;

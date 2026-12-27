@@ -7,6 +7,9 @@ import type { StepCommand } from './steps';
 import { isCheckoutPage, type DeliveryPref, type FailureCode, type PageKind } from './types';
 
 export const MAX_ATTEMPTS = 3;
+/** Attempt key for clicking the final button. Recorded (and persisted) BEFORE the click, so
+ *  the button is clicked at most once per run, even if the reply is lost or the worker dies. */
+export const PLACE_ORDER_KEY = 'placeOrder';
 
 export interface FlowContext {
   page: PageKind;
@@ -105,7 +108,11 @@ function rawDecision(run: Run, ctx: FlowContext): Decision {
     case 'READY_TO_PAY': {
       if (!onCheckout) return { action: 'wait', why: 'waiting for the checkout page' };
       const reason = stopReason(run);
-      return exec(reason ? { type: 'stopAtPay', reason } : { type: 'placeOrder' });
+      if (reason) return exec({ type: 'stopAtPay', reason });
+      if ((run.attempts[PLACE_ORDER_KEY] ?? 0) > 0) {
+        return { action: 'wait', why: 'pay button already clicked once; waiting for confirmation' };
+      }
+      return { action: 'execute', command: { type: 'placeOrder' }, attemptKey: PLACE_ORDER_KEY };
     }
 
     case 'STOPPED_AT_PAY':

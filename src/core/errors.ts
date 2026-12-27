@@ -11,3 +11,13 @@ export class DriverError extends Error {
     this.name = 'DriverError';
   }
 }
+
+/** Thrown by OrchestratorIO.execute when the tab still exists but the step's reply was lost,
+ *  typically because the step triggered a full page navigation (the content script that was
+ *  running it is gone). The run continues with the next page report. */
+export class NavigatedAwayError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'NavigatedAwayError';
+  }
+}

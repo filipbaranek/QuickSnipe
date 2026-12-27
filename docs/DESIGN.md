@@ -71,7 +71,8 @@ QuickSnipe/
 │  │  ├─ messages.ts                 typed message union
 │  │  ├─ log.ts                      ring-buffer logger with secret redaction
 │  │  └─ redact.ts                   strip PII/secrets from logs & HTML snippets
-│  ├─ dom/                           content-side helpers: waitFor, robustClick, isVisible, snippet
+│  ├─ dom/                           content-side helpers: waitFor, robustClick, setInputValue, highlight,
+│  │                                 ManifestQuery (selector resolution), probe, capture
 │  ├─ crypto/vault.ts                PBKDF2 + AES-GCM secret vault
 │  ├─ storage/                       KVStore (chrome / in-memory), settings/run repos, vault service
 │  ├─ background/                    service worker: index (event wiring), orchestrator, scheduler
@@ -91,6 +92,7 @@ QuickSnipe/
 │     ├─ popup/  options/            plain TS + HTML + CSS
 │     └─ shared/                     small DOM helpers, settings-form renderer
 ├─ tests/
+│  ├─ e2e/smoke.mjs                  headless Brave + local fake shop (npm run smoke)
 │  ├─ unit/                          fsm, scheduler, settings, vault, redact, selector checker
 │  └─ fixtures/zara/                 saved HTML from you (product/cart pages);
 │     └─ private/                    checkout pages — .gitignored (contain your address)

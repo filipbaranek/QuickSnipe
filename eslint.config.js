@@ -20,12 +20,13 @@ export default tseslint.config(
     },
   },
   {
-    files: ['scripts/**', '*.config.*'],
+    files: ['scripts/**', 'tests/e2e/**', '*.config.*'],
     ...tseslint.configs.disableTypeChecked,
   },
   {
-    files: ['scripts/**', '*.config.*'],
+    files: ['scripts/**', 'tests/e2e/**', '*.config.*'],
     languageOptions: { globals: globals.node },
+    rules: { 'no-console': 'off' }, // command-line tools: printing is their job
   },
   prettier,
 );

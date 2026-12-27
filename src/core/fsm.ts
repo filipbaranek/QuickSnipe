@@ -67,6 +67,8 @@ export interface RunPolicy {
 }
 
 export interface TransitionRecord {
+  /** Increasing per run; lets the background log each new entry exactly once. */
+  seq: number;
   at: number;
   from: RunState;
   to: RunState;
@@ -125,7 +127,9 @@ export function createRun(p: NewRunParams): Run {
     deadlineAt: p.now + p.timeoutMs,
     checkout: {},
     attempts: {},
-    history: [{ at: p.now, from: 'IN_STOCK', to: 'IN_STOCK', event: `START(${p.trigger})` }],
+    history: [
+      { seq: 0, at: p.now, from: 'IN_STOCK', to: 'IN_STOCK', event: `START(${p.trigger})` },
+    ],
   };
 }
 
@@ -225,9 +229,11 @@ export function transition(run: Run, ev: RunEvent, now: number): TransitionResul
   if (!to) return { ok: false, error: `invalid event ${describeEvent(ev)} in state ${run.state}` };
 
   const next: Run = { ...applyData(run, ev), state: to, updatedAt: now };
-  next.history = [...run.history, { at: now, from: run.state, to, event: describeEvent(ev) }].slice(
-    -HISTORY_CAP,
-  );
+  const seq = (run.history.at(-1)?.seq ?? 0) + 1;
+  next.history = [
+    ...run.history,
+    { seq, at: now, from: run.state, to, event: describeEvent(ev) },
+  ].slice(-HISTORY_CAP);
   return { ok: true, run: next, changed: to !== run.state };
 }
 

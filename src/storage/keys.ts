@@ -6,4 +6,6 @@ export const KEYS = {
   /** session */ activeRuns: 'runs.active',
   /** local */ recentRuns: 'runs.recent',
   /** session */ logs: 'logs',
+  /** local */ itemStatus: 'items.status',
+  /** session */ probeTabs: 'probes.tabs',
 } as const;

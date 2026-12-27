@@ -1,14 +1,175 @@
-// Content script: injected into matching shop pages (see manifest "content_scripts").
-// Runs in an isolated JS world: it shares the page's DOM but not the page's JS variables.
+// Content script: injected into shop pages (manifest "content_scripts"). It lives in an
+// "isolated world": it shares the page's DOM but not the page's JavaScript variables.
+// A fresh instance starts on every page load, so it keeps no state: it reports which page it
+// is on and executes single commands sent by the background (the orchestrator).
 
-async function main(): Promise<void> {
-  console.info('[QuickSnipe] content script loaded on', location.href);
-  try {
-    const reply: unknown = await chrome.runtime.sendMessage({ type: 'ping' });
-    console.info('[QuickSnipe] background replied', reply);
-  } catch (err) {
-    console.warn('[QuickSnipe] background not reachable', err);
-  }
+import type { AnyShopAdapter, PageDriver } from '../core/adapter';
+import { consoleSink, Logger, type LogLevel } from '../core/log';
+import {
+  sendToBackground,
+  type ContentMessageMap,
+  type ContentMessageType,
+} from '../core/messages';
+import { Redactor } from '../core/redact';
+import { pageGroupOf } from '../core/selectors';
+import { normalizeSettings } from '../core/settings/load';
+import type { StepCommand } from '../core/steps';
+import { executeStep } from '../core/steps';
+import type { PageKind } from '../core/types';
+import { captureHtml } from '../dom/capture';
+import { highlight } from '../dom/highlight';
+import { probeSelectors } from '../dom/probe';
+import { findAdapter, shopSettingsOf } from '../shops/registry';
+import { KEYS } from '../storage/keys';
+
+const URL_POLL_MS = 500;
+const SPA_SETTLE_MS = 300;
+
+const STOP_MESSAGES: Record<string, string> = {
+  dryRun: 'QuickSnipe dry run: stopped before payment. Nothing was ordered.',
+  autoPlaceOff: 'QuickSnipe: ready to pay. Review the order, then click the highlighted button.',
+  healthCheck: 'QuickSnipe site check: reached the final button (not clicked).',
+  priceUnverified:
+    'QuickSnipe: the price could not be verified against your max price. Review first.',
+};
+
+const adapter = findAdapter(location.href);
+if (adapter) start(adapter);
+
+function start(adapter: AnyShopAdapter): void {
+  const redactor = new Redactor();
+  let level: LogLevel = 'info';
+  const log = new Logger({
+    scope: `content:${adapter.id}`,
+    sinks: [consoleSink],
+    redactor,
+    level: () => level,
+  });
+
+  const loadContext = async () => {
+    const raw: unknown = (await chrome.storage.local.get(KEYS.settings))[KEYS.settings];
+    const { settings } = normalizeSettings(raw); // read-only here; the background owns writes
+    level = settings.general.logLevel;
+    return { settings, shop: shopSettingsOf(adapter, settings) };
+  };
+  let context = loadContext();
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes[KEYS.settings]) context = loadContext();
+  });
+
+  const driver = async (): Promise<PageDriver> => {
+    const { settings, shop } = await context;
+    return adapter.createDriver(document, shop, {
+      log,
+      stepTimeoutMs: settings.general.stepTimeoutSec * 1000,
+    });
+  };
+  const detect = async (): Promise<PageKind> => (await driver()).detectPage();
+
+  installContentRouter(
+    {
+      'content.detect': async () => ({ url: location.href, kind: await detect() }),
+
+      'content.step': async ({ runId, command }) =>
+        executeStep(await driver(), command, {
+          getCvv: async () => {
+            const { cvv } = await sendToBackground('vault.cvv', { runId });
+            if (cvv) redactor.addSecret(cvv); // never let it reach a log line
+            return cvv;
+          },
+          highlight: (el) => highlight(el, stopMessage(command)),
+          log,
+        }),
+
+      'content.sizes': async () => {
+        const d = await driver();
+        return { info: await d.getProductInfo(), sizes: await d.getSizes({ allowOpen: true }) };
+      },
+
+      'content.probe': async () => {
+        const kind = await detect();
+        const group = pageGroupOf(kind);
+        const page = (group && adapter.selectors.pages[group]) || {};
+        const { shop } = await context;
+        return {
+          url: location.href,
+          kind,
+          manifestVersion: adapter.selectors.version,
+          entries: probeSelectors(page, document, adapter.localeTexts(shop), {
+            mask: group !== 'product',
+          }),
+        };
+      },
+
+      'content.capture': async ({ mask }) => {
+        const kind = await detect();
+        // Default: mask everything except product pages (cart/checkout show personal data).
+        const doMask = mask ?? kind !== 'product';
+        const html = captureHtml(document, { mask: doMask, note: `page kind: ${kind}` });
+        return { url: location.href, kind, masked: doMask, bytes: html.length, html };
+      },
+    },
+    log,
+  );
+
+  // Report the page now, and again whenever the URL changes without a reload (single-page
+  // app navigation via history.pushState doesn't reload the content script).
+  let lastUrl = '';
+  const report = async () => {
+    if (location.href === lastUrl) return;
+    lastUrl = location.href;
+    try {
+      await sendToBackground('page.ready', { url: location.href, kind: await detect() });
+    } catch (e) {
+      log.debug('page report failed (background starting?)', e);
+      lastUrl = ''; // retry on next tick
+    }
+  };
+  void report();
+  let settleTimer: ReturnType<typeof setTimeout> | undefined;
+  setInterval(() => {
+    if (location.href !== lastUrl) {
+      clearTimeout(settleTimer);
+      settleTimer = setTimeout(() => void report(), SPA_SETTLE_MS);
+    }
+  }, URL_POLL_MS);
+  // Back/forward cache restores a page without re-running the content script.
+  addEventListener('pageshow', (e) => {
+    if (e.persisted) {
+      lastUrl = '';
+      void report();
+    }
+  });
 }
 
-void main();
+function stopMessage(command: StepCommand): string {
+  return command.type === 'stopAtPay'
+    ? (STOP_MESSAGES[command.reason] ?? STOP_MESSAGES.autoPlaceOff ?? '')
+    : 'QuickSnipe';
+}
+
+type ContentHandlers = {
+  [K in ContentMessageType]: (
+    req: ContentMessageMap[K]['req'],
+  ) => Promise<ContentMessageMap[K]['res']>;
+};
+
+/** Accepts commands only from this extension's background (no tab = not another page). */
+function installContentRouter(handlers: ContentHandlers, log: Logger): void {
+  chrome.runtime.onMessage.addListener((msg: unknown, sender, sendResponse) => {
+    if (sender.id !== chrome.runtime.id || sender.tab) return false;
+    if (typeof msg !== 'object' || msg === null) return false;
+    const type = (msg as { type?: unknown }).type;
+    if (typeof type !== 'string' || !(type in handlers)) return false;
+    const handler = handlers[type as ContentMessageType] as (r: unknown) => Promise<unknown>;
+    handler(msg).then(
+      (data) => sendResponse({ ok: true, data }),
+      (e: unknown) => {
+        const error = e instanceof Error ? e.message : String(e);
+        log.warn(`${type} failed: ${error}`);
+        sendResponse({ ok: false, error });
+      },
+    );
+    return true;
+  });
+}

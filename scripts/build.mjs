@@ -17,6 +17,7 @@ const entries = [
   { in: 'src/content/index.ts', out: 'content', format: 'iife' },
   { in: 'src/ui/popup/popup.ts', out: 'popup', format: 'iife' },
   { in: 'src/ui/options/options.ts', out: 'options', format: 'iife' },
+  { in: 'src/offscreen/offscreen.ts', out: 'offscreen', format: 'iife' },
 ];
 
 // Non-TS files that are copied as-is: [source, destination inside dist/].
@@ -27,6 +28,7 @@ const staticCopies = [
   ['src/ui/options/options.html', 'options.html'],
   ['src/ui/options/options.css', 'options.css'],
   ['src/ui/shared/common.css', 'common.css'],
+  ['src/offscreen/offscreen.html', 'offscreen.html'],
 ];
 
 async function copyStatic() {
@@ -40,6 +42,23 @@ async function copyStatic() {
   manifest.version = pkg.version;
   await writeFile(manifestPath, JSON.stringify(manifest, null, 2));
 }
+
+/**
+ * esbuild plugin: zod's `z.locales` re-exports error messages in ~40 languages (~370 kB per
+ * bundle). We never use z.locales; English (zod's default) is imported separately and stays.
+ */
+const dropZodLocales = {
+  name: 'drop-zod-locales',
+  setup(build) {
+    build.onResolve({ filter: /locales[\\/]index\.js$/ }, (args) =>
+      /[\\/]zod[\\/]/.test(args.importer) ? { path: 'zod-locales', namespace: 'stub' } : undefined,
+    );
+    build.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({
+      contents: 'export {}',
+      loader: 'js',
+    }));
+  },
+};
 
 /** esbuild plugin: re-copy static files after every (re)build and report errors. */
 const staticPlugin = {
@@ -68,7 +87,7 @@ const contexts = await Promise.all(
       sourcemap: true, // readable stack traces in DevTools
       minify: false, // keep output readable; size doesn't matter for a local extension
       logLevel: 'warning',
-      plugins: i === 0 ? [staticPlugin] : [],
+      plugins: i === 0 ? [dropZodLocales, staticPlugin] : [dropZodLocales],
       define: { __DEV__: JSON.stringify(watch) },
     }),
   ),

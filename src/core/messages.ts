@@ -5,6 +5,8 @@
 import type { Secrets } from '../crypto/vault';
 import type { VaultError, VaultStatus } from '../storage/vault-service';
 import type { LogEntry } from './log';
+import type { StepCommand, StepResult } from './steps';
+import type { PageKind, ProductInfo, SizeOption } from './types';
 
 type Empty = Record<string, never>;
 
@@ -20,6 +22,46 @@ export interface MessageMap {
   'vault.lock': { req: Empty; res: { status: VaultStatus } };
   'vault.destroy': { req: Empty; res: { status: VaultStatus } };
   'logs.get': { req: { limit?: number | undefined }; res: { entries: LogEntry[] } };
+  // from content scripts:
+  'page.ready': { req: { url: string; kind: PageKind }; res: { ack: true } };
+  'vault.cvv': { req: { runId: string }; res: { cvv: string | null } };
+}
+
+/** Background → content script (chrome.tabs.sendMessage). */
+export interface ContentMessageMap {
+  'content.detect': { req: Empty; res: { url: string; kind: PageKind } };
+  'content.step': { req: { runId: string; command: StepCommand }; res: StepResult };
+  'content.sizes': { req: Empty; res: { info: ProductInfo; sizes: SizeOption[] } };
+  'content.probe': { req: Empty; res: ProbeReport };
+  'content.capture': { req: { mask?: boolean | undefined }; res: CaptureResult };
+}
+export type ContentMessageType = keyof ContentMessageMap;
+export type ContentEnvelope<K extends ContentMessageType> =
+  { ok: true; data: ContentMessageMap[K]['res'] } | { ok: false; error: string };
+
+export interface ProbeEntry {
+  key: string;
+  description: string;
+  optional: boolean;
+  /** Index of the candidate selector that matched (-1 = none). */
+  candidateIndex: number;
+  selectorUsed?: string | undefined;
+  count: number;
+  visibleCount: number;
+  sampleText?: string | undefined;
+}
+export interface ProbeReport {
+  url: string;
+  kind: PageKind;
+  manifestVersion: number;
+  entries: ProbeEntry[];
+}
+export interface CaptureResult {
+  url: string;
+  kind: PageKind;
+  masked: boolean;
+  bytes: number;
+  html: string;
 }
 
 export type VaultReply = { ok: true; status: VaultStatus } | { ok: false; error: VaultError };
@@ -32,7 +74,11 @@ export type Envelope<K extends MessageType> =
 
 /** Messages content scripts (running inside shop pages) may send. Everything else is only
  *  accepted from the extension's own pages (popup, options). */
-export const CONTENT_ALLOWED: ReadonlySet<MessageType> = new Set<MessageType>(['ping']);
+export const CONTENT_ALLOWED: ReadonlySet<MessageType> = new Set<MessageType>([
+  'ping',
+  'page.ready',
+  'vault.cvv',
+]);
 
 export class MessageError extends Error {}
 
