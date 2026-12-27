@@ -1,4 +1,4 @@
-// EXAMPLE, not registered: copy this folder to add a simple shop (README, "Adding a shop").
+// EXAMPLE, not registered: copy this folder to add a simple shop (README, "Add a shop").
 // The shop is made up; tests/unit/selector-adapter.test.ts runs a purchase against it.
 
 import { createSelectorAdapter } from '../selector/adapter';
