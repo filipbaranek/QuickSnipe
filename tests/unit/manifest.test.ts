@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { SHOPS } from '../../src/shops/registry';
 
 interface Manifest {
   manifest_version: number;
@@ -26,6 +27,12 @@ describe('manifest', () => {
     for (const h of manifest.host_permissions) {
       expect(h).not.toMatch(/<all_urls>|^\*:|^https?:\/\/\*\//);
     }
+  });
+
+  it('covers exactly the hosts of the registered shops', () => {
+    const wanted = SHOPS.flatMap((s) => [...s.hostPatterns]).sort();
+    expect([...manifest.host_permissions].sort()).toEqual(wanted);
+    expect(manifest.content_scripts.flatMap((c) => c.matches).sort()).toEqual(wanted);
   });
 
   it('only injects content scripts into hosts it has permission for', () => {

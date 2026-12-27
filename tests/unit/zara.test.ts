@@ -5,7 +5,8 @@ import { Logger } from '../../src/core/log';
 import { Redactor } from '../../src/core/redact';
 import { findAdapter, SHOPS } from '../../src/shops/registry';
 import { createZaraStockApi, sizesFromJson, zaraApiUrl } from '../../src/shops/zara/api';
-import { cardLast4Of, sizeFromLineText, ZaraPageDriver } from '../../src/shops/zara/driver';
+import { cardLast4Of, sizeFromLineText } from '../../src/shops/selector/driver';
+import { ZaraPageDriver } from '../../src/shops/zara/driver';
 import { effectiveTexts, ZaraSettingsSchema, zaraLang } from '../../src/shops/zara/settings';
 import { classifyZaraUrl, parseZaraProductRef, zaraLabelFromUrl } from '../../src/shops/zara/urls';
 import {

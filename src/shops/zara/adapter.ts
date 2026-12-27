@@ -1,4 +1,5 @@
 import type { ShopAdapter } from '../../core/adapter';
+import { commonCheckoutPrefs } from '../selector/settings';
 import { createZaraStockApi } from './api';
 import { ZaraPageDriver } from './driver';
 import { zaraSelectors } from './selectors';
@@ -22,12 +23,7 @@ export const zaraAdapter: ShopAdapter<ZaraSettings> = {
     s.referenceProductUrl && parseZaraProductRef(new URL(s.referenceProductUrl))
       ? { url: s.referenceProductUrl, size: s.referenceSize }
       : null,
-  checkoutPrefs: (s) => ({
-    delivery: { method: s.delivery.method, optionLabel: s.delivery.optionLabel || undefined },
-    addressHint: s.addressHint || undefined,
-    cardLast4: s.cardLast4 || undefined,
-    useCvv: s.useCvvFromVault,
-  }),
+  checkoutPrefs: commonCheckoutPrefs,
   localeTexts: effectiveTexts,
   pollIntervalOverrideSec: (s) => s.pollIntervalSecOverride,
   useStockApi: (s) => s.useStockApi,

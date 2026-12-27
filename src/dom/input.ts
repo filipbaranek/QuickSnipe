@@ -16,3 +16,16 @@ export function setInputValue(el: HTMLInputElement | HTMLTextAreaElement, value:
   el.dispatchEvent(new view.Event('change', { bubbles: true }));
   el.dispatchEvent(new view.FocusEvent('blur'));
 }
+
+/** Picks an <option> the way a user would (same React rules as above). */
+export function chooseSelectOption(opt: HTMLOptionElement): void {
+  const select = opt.closest('select');
+  if (!select) return;
+  const view = select.ownerDocument.defaultView ?? window;
+  select.focus({ preventScroll: true });
+  if (!Reflect.set(view.HTMLSelectElement.prototype, 'value', opt.value, select)) {
+    select.value = opt.value;
+  }
+  select.dispatchEvent(new view.Event('input', { bubbles: true }));
+  select.dispatchEvent(new view.Event('change', { bubbles: true }));
+}
