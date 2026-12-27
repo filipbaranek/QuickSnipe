@@ -16,6 +16,7 @@ export const zaraSelectors = defineManifest({
     product: {
       name: {
         description: 'product name heading',
+        stable: true,
         css: [
           '[data-qa-qualifier="product-detail-info-name"]',
           'h1[class*="product-detail-info__header-name"]',
@@ -26,6 +27,7 @@ export const zaraSelectors = defineManifest({
       },
       price: {
         description: 'current price',
+        stable: true,
         css: [
           '[data-qa-qualifier="price-amount-current"] .money-amount__main',
           '.product-detail-info__price .price-current .money-amount__main',
@@ -68,6 +70,7 @@ export const zaraSelectors = defineManifest({
       },
       sizeList: {
         description: 'size list',
+        revealedBy: 'sizes',
         css: [
           '[data-qa-qualifier="size-selector-sizes"]',
           'ul.size-selector-sizes',
@@ -79,6 +82,7 @@ export const zaraSelectors = defineManifest({
       },
       sizeOption: {
         description: 'one size option',
+        revealedBy: 'sizes',
         within: 'sizeList',
         css: [
           '[data-qa-qualifier="size-selector-sizes-size"]',
@@ -93,6 +97,7 @@ export const zaraSelectors = defineManifest({
       /** Searched inside a size option. */
       sizeLabel: {
         description: 'size label inside an option',
+        revealedBy: 'sizes',
         css: [
           '[data-qa-qualifier="size-selector-sizes-size-label"]',
           '[class*="size-selector-sizes-size__label"]',
@@ -104,6 +109,7 @@ export const zaraSelectors = defineManifest({
       /** Searched inside a size option: the element to click. Falls back to the option itself. */
       sizeButton: {
         description: 'clickable element of a size option',
+        revealedBy: 'sizes',
         css: [
           'button[data-qa-action^="size-"]',
           '[data-qa-action^="size-"]',

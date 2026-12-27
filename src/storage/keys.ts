@@ -9,4 +9,6 @@ export const KEYS = {
   /** local */ itemStatus: 'items.status',
   /** session */ probeTabs: 'probes.tabs',
   /** session */ drops: 'drops.active',
+  /** local */ health: 'health',
+  /** local */ healthActive: 'health.active',
 } as const;

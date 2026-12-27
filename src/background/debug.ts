@@ -3,6 +3,7 @@
 // Type `qs.help()` for the list. Output is redacted like the logs.
 
 import { createRun, transitionAll, type RunEvent } from '../core/fsm';
+import { reportToMarkdown, type HealthLevel } from '../core/health';
 import {
   WatchItemSchema,
   type GeneralSettings,
@@ -11,8 +12,9 @@ import {
 } from '../core/settings/schema';
 import { readShopSettings, writeShopSettings } from '../core/settings/shop';
 import { findAdapter, getAdapter, SHOPS } from '../shops/registry';
+import { runCheck } from './health';
 import { abortRun, startRun } from './runtime';
-import { items, logBuffer, redactor, runs, settingsRepo, vault } from './services';
+import { health, items, logBuffer, redactor, runs, settingsRepo, vault } from './services';
 import { sendToTab } from './tabs';
 import { arm, checkNow, pause } from './watcher';
 
@@ -40,7 +42,6 @@ async function findItem(idOrLabel: string): Promise<WatchItem> {
 const HELP = `
 QuickSnipe debug commands (await the async ones):
   Pages (uses the shop tab you're looking at):
-    await qs.addItem(url, ['M'], { drop: { at: '2026-12-31T15:00' } })   timed drop
     await qs.probe()               which selectors match on the current page
     copy(JSON.stringify(await qs.probe(), null, 1))   … copied, to send
     copy(await qs.capture())       copy a cleaned HTML snapshot (text masked except product pages)
@@ -48,9 +49,15 @@ QuickSnipe debug commands (await the async ones):
     await qs.sizes()               read name, price and sizes like a stock check would
   Watch list:
     await qs.addItem(url, ['M','L'], { triggers: ['restock','onPageOpen'], maxPrice: 1000 })
+    await qs.addItem(url, ['M'], { drop: { at: '2026-12-31T15:00' } })   timed drop
     await qs.items()               list items + status
     await qs.removeItem(id)
     await qs.arm(id) / qs.pause(id) / qs.checkNow(id) / qs.start(id)
+  Site check (set the reference product first):
+    await qs.setShop('zara', { referenceProductUrl: '<url>', referenceSize: 'M' })
+    await qs.check()               quick check (product page, in a background tab)
+    await qs.check('zara', 'full') real walk to the pay button (never pays), then cleans the cart
+    copy(await qs.report())        last report as Markdown
   Runs:
     await qs.runs()                active + recent runs (with transition history)
     await qs.abort()               stop all active runs (or qs.abort(runId))
@@ -157,6 +164,18 @@ export const debugApi = {
   pause: async (id: string) => pause((await findItem(id)).id),
   checkNow: async (id: string) => checkNow((await findItem(id)).id),
   start: async (id: string) => startRun(await findItem(id), { trigger: 'manual' }),
+
+  // ---- site check ----
+  check: async (shopId = 'zara', level: HealthLevel = 'quick') => {
+    const r = await runCheck(shopId, level, 'manual');
+    console.table(r.results.map(({ id, status, message }) => ({ id, status, message })));
+    return r.overall;
+  },
+  report: async (shopId = 'zara', level: HealthLevel = 'quick') => {
+    const h = await health.get(shopId);
+    const r = h?.[level];
+    return r ? reportToMarkdown(r, h?.change) : `no ${level} check has run yet`;
+  },
 
   // ---- runs ----
   runs: async () => ({ active: await runs.active(), recent: await runs.recent() }),

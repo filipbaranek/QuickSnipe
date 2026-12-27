@@ -9,10 +9,11 @@ export const ITEM_STATUSES = [
   'DISABLED', // not enabled, or no restock trigger
   'WATCHING', // armed: restock polling, waiting for the page to open, or a drop in progress
   'SCHEDULED', // a timed drop is coming up (the tab opens shortly before)
+  'ARMING', // a site check runs first
   'RUNNING', // a purchase run is in progress
   'PAUSED', // you stopped it (popup "stop"); "start" re-arms
   'DONE', // run reached the pay step or placed the order; re-arm to watch again
-  'ARM_FAILED', // site check failed, not armed (health checks, later step)
+  'ARM_FAILED', // site check failed, not armed until one passes
   'ERROR', // needs your attention (e.g. logged out, selectors broken)
 ] as const;
 export type ItemStatusKind = (typeof ITEM_STATUSES)[number];

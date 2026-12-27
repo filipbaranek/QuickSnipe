@@ -333,46 +333,21 @@ export const zaraSelectors = defineManifest({
 
 ## 9. Site compatibility check
 
-```ts
-interface HealthCheckSpec {
-  id: string;
-  level: 'quick' | 'api' | 'full';
-  page: PageKind;
-  critical: boolean;
-  description: string;
-  run(ctx: CheckContext): Promise<CheckResult>; // most are auto-generated from the manifest `expect` blocks
-}
-interface CheckResult {
-  id: string;
-  status: 'pass' | 'warn' | 'fail';
-  message: string;
-  selectorUsed?: string;
-  found?: string;
-  snippet?: string /* redacted */;
-}
-interface HealthReport {
-  shopId;
-  level;
-  startedAt;
-  durationMs;
-  extensionVersion;
-  manifestVersion;
-  lastVerified;
-  fingerprint: SiteFingerprint;
-  results: CheckResult[];
-  overall: 'pass' | 'warn' | 'fail';
-}
-```
+Judging, gating and the report are pure code in `core/health.ts`; measuring the page is `dom/check.ts` (reads only, never clicks); `background/health.ts` runs the checks. A result is `pass`, `warn`, `fail` or `skip` (not applicable / not reached).
 
-- **Quick check.** The runner opens `referenceProductUrl` in an inactive tab and generates one check from every `expect` block for the product page: exists, unique, visible, enabled, text matches, price parses, size labels look like sizes (`XS`–`XXL`, numbers, `EU 42`, …). It then adds the adapter's custom checks from `checks.ts`.
-  - **Warn** means the check passed only through a fallback selector, or a non-critical check failed.
-  - **Fail** means a critical selector is missing or ambiguous.
-- **API check.** Calls `stockApi.fetchStock(reference)` once and validates the response with zod. The report records the failing schema path, e.g. `sizes[0].availability: expected string`.
-- **Full check.** Must be started manually. It shows a confirmation dialog with a warning first. It runs a Run with `purpose: 'healthCheck'` through the checkout to `READY_TO_PAY`, checking the selectors on every page. It never clicks Pay; that is hard-coded in the guard. Afterwards it navigates back to the cart and removes the item it added.
-- **Change detection.** The fingerprint is `{ buildId?, bundleNames: string[], structureHash }`. `structureHash` is a hash of which manifest selectors matched. On normal visits the content script computes the fingerprint and compares it with the one stored at the last passing check.
-  - A changed `structureHash` shows **"Site updated: re-run check"** (yellow).
-  - Changed bundle names alone are only an informational note, because Zara probably deploys often and treating that as a warning would be noisy.
-- **Automatic runs.** A quick check runs before arming and then every `healthCheckEveryHours`. On failure the shop's items aren't armed and you get a notification.
+- **Quick check.** Opens the reference product in an inactive tab and judges every product-page selector of the manifest by its `expect` block: exists, unique, visible, enabled, expected text, price parses, size labels look like sizes. It then reads the sizes the way a purchase would.
+  - **Warn** means the check passed only through a fallback selector, or something optional is off.
+  - **Fail** means a required selector is missing, ambiguous or has the wrong content.
+- **API check** (part of the quick check). Calls the shop's stock endpoint once and validates the response with zod. It never fails the whole check, because stock checks fall back to the page.
+- **Full check.** Manual only. It first reads the cart, and refuses to start if the cart can't be read or already holds the reference product. Then it does a real run with `purpose: 'healthCheck'` up to the pay button, measuring the selectors on every page. Paying is refused in `flow.stopReason` whatever the toggles say. Finally it removes the item it added and checks that it's gone.
+  - If the browser closes in the middle, the next start tells you to check your cart.
+- **Change detection.** The fingerprint is `{ buildId?, bundles, structure }`. `structure` records which candidate matched for each selector marked `stable`. It is compared on every product page you open with the one from the last check that didn't fail.
+  - A changed structure shows **"Site updated: re-run the check"** and makes an automatic check due.
+  - New bundle names alone are only an informational note, because every deploy changes them.
+- **Automatic runs.** `core/health.checkState` decides `ok | unchecked | due | failed`, and `core/item-status.ts` turns that into the item status.
+  - A new item waits (`ARMING`) until the check passes. Items that are already armed stay armed while a routine re-check runs.
+  - After a failure the items are `ARM_FAILED` and you get a notification. The check is retried after an hour, or after 5 minutes if the page merely didn't load, or right away when you press Start.
+  - Without a reference product nothing can be checked: items are armed, marked "not checked".
 - **Report UI.** Each step shows green/yellow/red with expandable details. The **Copy report** button copies the report as Markdown, ready to paste to me. The last report and its timestamp are stored and shown next to the watch list.
 - **Redaction.** Snippets are cut to about 1.5 kB with `<script>`/`<style>` and input values removed. On checkout pages all text is masked, letters to `x` and digits to `0`, because those pages contain your name, address and card digits. Secrets never reach the logger: `redact.ts` runs on every log line and snippet, and the CVV only ever travels inside one message.
 - **Limits (also stated in the UI and README).** A passing check means the selectors matched _at that moment on the reference product_. It can't guarantee other products behave the same, or that a drop isn't disrupted by queueing, bot protection, a session expiry or a site change after the check. The full check can't verify the Pay click itself or anything after it, including 3-D Secure.

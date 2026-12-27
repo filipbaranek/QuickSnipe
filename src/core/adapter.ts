@@ -75,6 +75,8 @@ export interface ShopAdapter<S = unknown> {
   classifyUrl(url: URL, settings: S): PageKind;
   parseProductRef(url: URL): ProductRef | null;
   cartUrl(settings: S): string;
+  /** The product the site checks run on, or null if none is configured. */
+  referenceProduct(settings: S): { url: string; size: string } | null;
   /** Short human label for a product URL when nothing better is known (e.g. from the slug). */
   labelFromUrl(url: URL): string;
   /** Maps shop settings to the shop-agnostic checkout preferences the flow engine needs. */

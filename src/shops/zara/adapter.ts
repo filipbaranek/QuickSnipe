@@ -18,6 +18,10 @@ export const zaraAdapter: ShopAdapter<ZaraSettings> = {
   parseProductRef: parseZaraProductRef,
   cartUrl: (s) => new URL('shop/cart', s.baseUrl).href,
   labelFromUrl: zaraLabelFromUrl,
+  referenceProduct: (s) =>
+    s.referenceProductUrl && parseZaraProductRef(new URL(s.referenceProductUrl))
+      ? { url: s.referenceProductUrl, size: s.referenceSize }
+      : null,
   checkoutPrefs: (s) => ({
     delivery: { method: s.delivery.method, optionLabel: s.delivery.optionLabel || undefined },
     addressHint: s.addressHint || undefined,

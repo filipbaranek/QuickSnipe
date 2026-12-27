@@ -8,7 +8,7 @@
 
 import { decideDrop, dropEndsAt, dropOpenAt, type DropSession } from '../core/drop';
 import type { Run } from '../core/fsm';
-import { hasTrigger, pendingDrop } from '../core/items';
+import { hasTrigger, pendingDrop, type ItemStatusKind } from '../core/items';
 import { Mutex } from '../core/mutex';
 import type { WatchItem } from '../core/settings/schema';
 import { pickSize } from '../core/sizes';
@@ -31,6 +31,9 @@ const SIZES_TIMEOUT_MS = 4000;
 /** No page report this long after a planned reload → reload from the background. */
 const STALL_GRACE_MS = 20_000;
 
+/** Stopped by you, or waiting for a passing site check: no drop tab. */
+const NOT_ARMED = new Set<ItemStatusKind | undefined>(['PAUSED', 'ARMING', 'ARM_FAILED']);
+
 const mutex = new Mutex();
 const clock = (t: number) => new Date(t).toLocaleTimeString();
 
@@ -51,7 +54,9 @@ export function syncDropAlarms(): Promise<void> {
       const shopOn = !!adapter && adapter.isEnabled(shopSettingsOf(adapter, settings));
       const st = statuses[item.id];
       const d =
-        shopOn && item.enabled && st?.status !== 'PAUSED' ? pendingDrop(item, st, now) : undefined;
+        shopOn && item.enabled && !NOT_ARMED.has(st?.status)
+          ? pendingDrop(item, st, now)
+          : undefined;
       const session = sessions[item.id];
       if (session && (!d || d.at !== session.at)) {
         log.info(`drop for "${item.label}" was changed or switched off; stopping it`);

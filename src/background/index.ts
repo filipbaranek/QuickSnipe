@@ -9,7 +9,8 @@ import { GeneralSettingsSchema } from '../core/settings/schema';
 import { KEYS } from '../storage/keys';
 import type { VaultError, VaultStatus } from '../storage/vault-service';
 import { debugApi } from './debug';
-import { onNotificationClicked } from './notifications';
+import { HEALTH_ALARM, onFingerprint, recoverInterruptedCheck, runCheck } from './health';
+import { notify, onNotificationClicked } from './notifications';
 import { installRouter } from './router';
 import { cvvForRun, handlePageReady, onTabRemoved, watchdog } from './runtime';
 import { init, log, logBuffer, setLogLevel, settingsRepo, vault } from './services';
@@ -36,11 +37,25 @@ installRouter(
     'vault.destroy': async () => ({ status: await vault.destroy() }),
     'logs.get': (m) => ({ entries: logBuffer.toArray().slice(-(m.limit ?? 200)) }),
 
+    'health.run': (m) => {
+      void runCheck(m.shopId, m.level, 'manual').catch(async (e: unknown) => {
+        logError('site check')(e);
+        await notify('failure', 'Site check not run', e instanceof Error ? e.message : String(e));
+      });
+      return { started: true };
+    },
+
     // From content scripts. Acknowledge immediately; the flow continues asynchronously.
     'page.ready': (m, sender) => {
       const tabId = sender.tab?.id;
       if (tabId !== undefined) {
         void handlePageReady(tabId, m.url, m.kind).catch(logError('page handling'));
+      }
+      return { ack: true };
+    },
+    'page.fingerprint': (m, sender) => {
+      if (sender.tab?.id !== undefined) {
+        void onFingerprint(sender.tab.id, m.shopId, m.fingerprint).catch(logError('fingerprint'));
       }
       return { ack: true };
     },
@@ -56,6 +71,7 @@ chrome.runtime.onInstalled.addListener((details) => {
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === POLL_ALARM) void pollDue().catch(logError('stock polling'));
   else if (alarm.name === WATCHDOG_ALARM) void watchdog().catch(logError('watchdog'));
+  else if (alarm.name === HEALTH_ALARM) void reconcile().catch(logError('site check schedule'));
   else if (isDropAlarm(alarm.name)) void onDropAlarm(alarm.name).catch(logError('timed drop'));
 });
 
@@ -84,6 +100,7 @@ init()
   .then(async () => {
     await settingsRepo.load(); // writes defaults on first install, migrates on update
     await chrome.alarms.create(WATCHDOG_ALARM, { periodInMinutes: 1 });
+    await recoverInterruptedCheck();
     await reconcile();
     log.info('service worker started (type qs.help() in this console)');
   })

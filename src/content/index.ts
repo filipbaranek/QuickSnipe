@@ -15,10 +15,15 @@ import { pageGroupOf } from '../core/selectors';
 import { normalizeSettings } from '../core/settings/load';
 import type { StepCommand } from '../core/steps';
 import { executeStep } from '../core/steps';
-import type { PageKind } from '../core/types';
+import type { PageKind, SizeOption } from '../core/types';
 import { captureHtml } from '../dom/capture';
 import { STOP_TEXTS } from '../core/stop-reasons';
+import { checkSelectors, siteFingerprint } from '../dom/check';
 import { highlight } from '../dom/highlight';
+import { waitForQuiet } from '../dom/wait';
+import { isTargetLine } from '../core/cart';
+import type { CheckResult } from '../core/health';
+import { pickSize } from '../core/sizes';
 import { probeSelectors } from '../dom/probe';
 import { findAdapter, shopSettingsOf } from '../shops/registry';
 import { KEYS } from '../storage/keys';
@@ -94,6 +99,49 @@ function start(adapter: AnyShopAdapter): void {
         return Promise.resolve({});
       },
 
+      'content.check': async ({ size }) => {
+        const kind = await detect();
+        const group = pageGroupOf(kind);
+        const page = group && adapter.selectors.pages[group];
+        if (!group || !page) return { kind, results: [] };
+        const { shop } = await context;
+        const texts = adapter.localeTexts(shop);
+        const mask = group !== 'product';
+        const check = (keys: (k: string) => boolean) =>
+          checkSelectors(group, page, document, texts, { mask, keys });
+        const afterSizes = (k: string) => page[k]?.revealedBy === 'sizes';
+        const d = await driver();
+        if (kind === 'product')
+          await d.getProductInfo().catch(() => undefined); // wait for it
+        else if (kind === 'cart') await d.readCart().catch(() => undefined);
+        await waitForQuiet(document.body, { quietMs: 300, maxMs: 3000 });
+        const results = check((k) => !afterSizes(k));
+        if (kind !== 'product') return { kind, results };
+
+        const fingerprint = siteFingerprint(page, document, texts);
+        const title = 'sizes can be read';
+        try {
+          const sizes = await d.getSizes({ allowOpen: true });
+          results.push(...check(afterSizes), sizesResult(sizes, size, title));
+        } catch (e) {
+          results.push(...check(afterSizes), {
+            id: 'product.sizes',
+            title,
+            status: 'fail',
+            message: e instanceof Error ? e.message : String(e),
+          });
+        }
+        return { kind, results, fingerprint };
+      },
+
+      'content.cart': async ({ remove }) => {
+        const d = await driver();
+        const lines = await d.readCart();
+        if (!remove || !lines?.some((l) => isTargetLine(l, remove))) return { lines };
+        await d.removeFromCart(remove);
+        return { lines: await d.readCart() };
+      },
+
       'content.probe': async () => {
         const kind = await detect();
         const group = pageGroupOf(kind);
@@ -123,11 +171,23 @@ function start(adapter: AnyShopAdapter): void {
   // Report the page now, and again whenever the URL changes without a reload (single-page
   // app navigation via history.pushState doesn't reload the content script).
   let lastUrl = '';
+  const reportFingerprint = async () => {
+    const page = adapter.selectors.pages.product;
+    if (!page) return;
+    await waitForQuiet(document.body, { quietMs: 1000, maxMs: 8000 });
+    const { shop } = await context;
+    const fingerprint = siteFingerprint(page, document, adapter.localeTexts(shop));
+    await sendToBackground('page.fingerprint', { shopId: adapter.id, fingerprint }).catch(
+      () => undefined, // only used for a "site updated" hint
+    );
+  };
   const report = async () => {
     if (location.href === lastUrl) return;
     lastUrl = location.href;
     try {
-      await sendToBackground('page.ready', { url: location.href, kind: await detect() });
+      const kind = await detect();
+      await sendToBackground('page.ready', { url: location.href, kind });
+      if (kind === 'product') void reportFingerprint();
     } catch (e) {
       log.debug('page report failed (background starting?)', e);
       lastUrl = ''; // retry on next tick
@@ -161,6 +221,20 @@ function start(adapter: AnyShopAdapter): void {
       void report();
     }
   });
+}
+
+/** Verdict on the sizes a driver read, and on the configured reference size. */
+function sizesResult(sizes: SizeOption[], want: string | undefined, title: string): CheckResult {
+  const list = sizes.map((s) => `${s.label}${s.available ? '' : ' (sold out)'}`).join(', ');
+  const base = { id: 'product.sizes', title, found: list };
+  if (!sizes.length) return { ...base, status: 'fail', message: 'no sizes found' };
+  if (!sizes.some((s) => s.available)) {
+    return { ...base, status: 'warn', message: 'every size is sold out: pick another product' };
+  }
+  if (want && !pickSize([want], sizes)) {
+    return { ...base, status: 'warn', message: `reference size "${want}" is not available` };
+  }
+  return { ...base, status: 'pass', message: `${sizes.length} sizes` };
 }
 
 function stopMessage(command: StepCommand): string {

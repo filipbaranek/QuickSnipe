@@ -4,9 +4,10 @@
 
 import type { Secrets } from '../crypto/vault';
 import type { VaultError, VaultStatus } from '../storage/vault-service';
+import type { CheckResult, HealthLevel, SiteFingerprint } from './health';
 import type { LogEntry } from './log';
 import type { StepCommand, StepResult } from './steps';
-import type { PageKind, ProductInfo, SizeOption } from './types';
+import type { CartLine, CartTarget, PageKind, ProductInfo, SizeOption } from './types';
 
 type Empty = Record<string, never>;
 
@@ -22,9 +23,12 @@ export interface MessageMap {
   'vault.lock': { req: Empty; res: { status: VaultStatus } };
   'vault.destroy': { req: Empty; res: { status: VaultStatus } };
   'logs.get': { req: { limit?: number | undefined }; res: { entries: LogEntry[] } };
+  /** Starts a site check; progress and result are in storage (health, health.active). */
+  'health.run': { req: { shopId: string; level: HealthLevel }; res: { started: true } };
   // from content scripts:
   'page.ready': { req: { url: string; kind: PageKind }; res: { ack: true } };
   'vault.cvv': { req: { runId: string }; res: { cvv: string | null } };
+  'page.fingerprint': { req: { shopId: string; fingerprint: SiteFingerprint }; res: { ack: true } };
 }
 
 /** Background → content script (chrome.tabs.sendMessage). */
@@ -38,6 +42,17 @@ export interface ContentMessageMap {
   };
   /** Reload the page at this time (epoch ms). A new request replaces a pending one. */
   'content.reloadAt': { req: { at: number }; res: Empty };
+  /** Site check of the current page. On product pages it opens the size selector. `size`: a size
+   *  that should be available. */
+  'content.check': {
+    req: { size?: string | undefined };
+    res: { kind: PageKind; results: CheckResult[]; fingerprint?: SiteFingerprint | undefined };
+  };
+  /** Reads the cart; with `remove`, removes that line first (if it's there). */
+  'content.cart': {
+    req: { remove?: CartTarget | undefined };
+    res: { lines: CartLine[] | null };
+  };
   'content.probe': { req: Empty; res: ProbeReport };
   'content.capture': { req: { mask?: boolean | undefined }; res: CaptureResult };
 }
@@ -84,6 +99,7 @@ export const CONTENT_ALLOWED: ReadonlySet<MessageType> = new Set<MessageType>([
   'ping',
   'page.ready',
   'vault.cvv',
+  'page.fingerprint',
 ]);
 
 export class MessageError extends Error {}

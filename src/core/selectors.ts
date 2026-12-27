@@ -29,6 +29,10 @@ export interface SelectorSpec {
   notTextKey?: string | readonly string[];
   /** Missing is acceptable (e.g. a low-stock badge). */
   optional?: boolean;
+  /** On every page of this kind, whatever the product: used to notice site changes. */
+  stable?: boolean;
+  /** Only on the page once the size selector is open; the site check opens it first. */
+  revealedBy?: 'sizes';
   expect?: SelectorExpect;
 }
 

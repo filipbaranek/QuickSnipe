@@ -11,8 +11,32 @@ const KEEP_ATTR =
   /^(id|class|role|type|name|href|src|alt|title|for|disabled|hidden|tabindex|aria-.*|data-qa.*|data-testid|data-name|data-.*id|data-.*state|data-.*status|placeholder|checked|selected|value)$/i;
 const TEXT_ATTRS = ['alt', 'title', 'placeholder', 'aria-label', 'aria-description', 'value'];
 
+/** Cleaned HTML of one element, cut to `max` characters (site-check reports). */
+export function snippetOf(el: Element, mask: boolean, max = 1500): string {
+  const html = cleanClone(el, mask).outerHTML.replace(/\s*\n\s*/g, '\n');
+  return html.length > max
+    ? `${html.slice(0, max)}\n… (${html.length - max} more characters)`
+    : html;
+}
+
 export function captureHtml(doc: Document, opts: { mask: boolean; note?: string }): string {
-  const clone = doc.documentElement.cloneNode(true) as HTMLElement;
+  const clone = cleanClone(doc.documentElement, opts.mask);
+  const header = [
+    'QuickSnipe page capture',
+    `url: ${stripQuery(doc.location?.href ?? '')}`,
+    `captured: ${new Date().toISOString()}`,
+    `text masked: ${opts.mask}`,
+    opts.note ?? '',
+    'Review before sharing: product/cart pages may still show your name in the header.',
+  ]
+    .filter(Boolean)
+    .join('\n  ');
+  return `<!--\n  ${header}\n-->\n${clone.outerHTML.replace(/\n\s*\n+/g, '\n')}`;
+}
+
+function cleanClone(source: Element, mask: boolean): Element {
+  const doc = source.ownerDocument;
+  const clone = source.cloneNode(true) as Element;
   const redactor = new Redactor();
 
   clone.querySelectorAll(DROP).forEach((e) => e.remove());
@@ -36,7 +60,7 @@ export function captureHtml(doc: Document, opts: { mask: boolean; note?: string 
       if (name === 'href' || name === 'src') v = stripQuery(v);
       if (v.length > 200) v = `${v.slice(0, 200)}…`;
       v = redactor.text(v);
-      if (opts.mask && TEXT_ATTRS.includes(name)) v = maskText(v);
+      if (mask && TEXT_ATTRS.includes(name)) v = maskText(v);
       el.setAttribute(name, v);
     }
   }
@@ -45,20 +69,10 @@ export function captureHtml(doc: Document, opts: { mask: boolean; note?: string 
   while (tw.nextNode()) {
     const n = tw.currentNode;
     const t = redactor.text(n.nodeValue ?? '');
-    n.nodeValue = opts.mask ? maskText(t) : t;
+    n.nodeValue = mask ? maskText(t) : t;
   }
 
-  const header = [
-    'QuickSnipe page capture',
-    `url: ${stripQuery(doc.location?.href ?? '')}`,
-    `captured: ${new Date().toISOString()}`,
-    `text masked: ${opts.mask}`,
-    opts.note ?? '',
-    'Review before sharing: product/cart pages may still show your name in the header.',
-  ]
-    .filter(Boolean)
-    .join('\n  ');
-  return `<!--\n  ${header}\n-->\n${clone.outerHTML.replace(/\n\s*\n+/g, '\n')}`;
+  return clone;
 }
 
 function stripQuery(u: string): string {

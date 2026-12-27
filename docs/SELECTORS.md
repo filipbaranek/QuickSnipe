@@ -104,3 +104,9 @@ guard allows it, the final button.
 Words used for text matching (button labels such as "Add"/"Přidat") are in `zaraTexts` in the
 same file. They can also be extended without rebuilding:
 `await qs.setShop('zara', { texts: { addToCart: ['Přidat do košíku'] } })`.
+
+## Using the site check report
+
+Once a reference product is set (`await qs.setShop('zara', { referenceProductUrl: '…', referenceSize: 'M' })`), `await qs.check()` tests every product-page selector and `copy(await qs.report())` copies a report that names each broken selector, what was found instead, and the HTML around it. Cart and checkout snippets have all text masked.
+
+When adding a selector: mark it `stable: true` only if it is on _every_ page of that kind (it is used to notice redesigns), and `revealedBy: 'sizes'` if it only exists once the size selector is open.

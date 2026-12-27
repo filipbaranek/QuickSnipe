@@ -65,6 +65,8 @@ export const GeneralSettingsSchema = z.object({
   jitterPct: z.int().min(0).max(50).default(20),
   /** Periodic quick site check, 0 = off. */
   healthCheckEveryHours: z.int().min(0).max(168).default(24),
+  /** Arm triggers only after a passing quick check (needs a reference product). */
+  requireHealthCheck: z.boolean().default(true),
   /** Whole purchase run budget. */
   runTimeoutSec: z.int().min(60).max(900).default(240),
   /** Per-step wait budget (waiting for an element, a page load, …). */

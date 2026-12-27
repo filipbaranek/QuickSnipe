@@ -3,12 +3,20 @@
 // - one run at a time (shops share one cart per account, so parallel checkouts would mix)
 // - watchdog for time budgets, tab-closed handling, and item status updates after a run
 
+import { betterResult, type CheckResult } from '../core/health';
 import { STOP_TEXTS } from '../core/stop-reasons';
 import { dropRunEnded, handleDropPage } from './drops';
 import type { AnyShopAdapter } from '../core/adapter';
 import { NavigatedAwayError } from '../core/errors';
 import type { FlowContext } from '../core/flow';
-import { createRun, transition, type Run, type RunEvent, type RunTrigger } from '../core/fsm';
+import {
+  createRun,
+  transition,
+  type Run,
+  type RunEvent,
+  type RunPurpose,
+  type RunTrigger,
+} from '../core/fsm';
 import { hasTrigger, matchesItem, statusAfterRun } from '../core/items';
 import { Mutex } from '../core/mutex';
 import { onPageReady, type OrchestratorIO } from '../core/orchestrator';
@@ -49,12 +57,36 @@ export interface RunContext {
   flow: Omit<FlowContext, 'page'>;
 }
 
+const HEALTH_ITEM = 'health:';
+
+/** The full site check buys (up to the pay button) this stand-in for a watch item. */
+export function healthItem(adapter: AnyShopAdapter, shop: unknown): WatchItem | undefined {
+  const ref = adapter.referenceProduct(shop);
+  const product = ref && adapter.parseProductRef(new URL(ref.url));
+  if (!ref?.size || !product) return undefined;
+  return {
+    id: HEALTH_ITEM + adapter.id,
+    shopId: adapter.id,
+    url: ref.url,
+    product,
+    label: 'Site check',
+    sizes: [ref.size],
+    quantity: 1,
+    enabled: true,
+    triggers: [],
+    createdAt: 0,
+  };
+}
+
 export async function contextFor(itemId: string, shopId: string): Promise<RunContext | null> {
   const { settings } = await settingsRepo.load();
-  const item = settings.watchList.find((i) => i.id === itemId);
   const adapter = getAdapter(shopId);
-  if (!item || !adapter) return null;
+  if (!adapter) return null;
   const shop = shopSettingsOf(adapter, settings);
+  const item = itemId.startsWith(HEALTH_ITEM)
+    ? healthItem(adapter, shop)
+    : settings.watchList.find((i) => i.id === itemId);
+  if (!item) return null;
   return {
     item,
     adapter,
@@ -117,7 +149,12 @@ async function maybeStartOnPageOpen(tabId: number, url: string, kind: PageKind):
     (i) =>
       i.enabled && i.shopId === adapter.id && hasTrigger(i, 'onPageOpen') && matchesItem(ref, i),
   );
-  if (!item || (await items.get(item.id))?.status === 'PAUSED') return;
+  if (!item) return;
+  const status = (await items.get(item.id))?.status;
+  if (status === 'PAUSED' || status === 'ARMING' || status === 'ARM_FAILED') {
+    log.info(`"${item.label}" opened, but it is not armed (${status})`);
+    return;
+  }
   log.info(`"on page open" trigger for "${item.label}"`);
   const res = await startRunLocked(item, { trigger: 'onPageOpen', tabId, kind });
   if (!res.ok) log.warn(`not started: ${res.error}`);
@@ -131,6 +168,7 @@ interface StartOptions {
   /** Run in this tab (already showing the product page: pass `kind`). Default: new tab. */
   tabId?: number | undefined;
   kind?: PageKind | undefined;
+  purpose?: RunPurpose | undefined;
 }
 
 export function startRun(item: WatchItem, opts: StartOptions): Promise<StartResult> {
@@ -145,6 +183,7 @@ async function startRunLocked(item: WatchItem, opts: StartOptions): Promise<Star
   const c = await contextFor(item.id, item.shopId);
   if (!c) return { ok: false, error: 'watch item or shop not found' };
   const { general } = c.settings;
+  const purpose = opts.purpose ?? 'purchase';
 
   let tabId = opts.tabId;
   if (tabId === undefined) {
@@ -157,11 +196,12 @@ async function startRunLocked(item: WatchItem, opts: StartOptions): Promise<Star
     id: crypto.randomUUID(),
     itemId: item.id,
     shopId: item.shopId,
-    purpose: 'purchase',
+    purpose,
     trigger: opts.trigger,
     policy: {
-      dryRun: general.dryRun,
-      autoPlaceOrder: general.autoPlaceOrder,
+      // A site check is a dry run on top of its own guard, whatever the toggles say.
+      dryRun: general.dryRun || purpose === 'healthCheck',
+      autoPlaceOrder: general.autoPlaceOrder && purpose === 'purchase',
       maxPrice: item.maxPrice,
     },
     now: Date.now(),
@@ -169,13 +209,15 @@ async function startRunLocked(item: WatchItem, opts: StartOptions): Promise<Star
     tabId,
   });
   await runs.save(run);
-  await items.update(item.id, (s) => ({
-    ...s,
-    status: 'RUNNING',
-    lastRunId: run.id,
-    nextDueAt: undefined,
-    message: undefined,
-  }));
+  if (purpose === 'purchase') {
+    await items.update(item.id, (s) => ({
+      ...s,
+      status: 'RUNNING',
+      lastRunId: run.id,
+      nextDueAt: undefined,
+      message: undefined,
+    }));
+  }
   log.info(
     `run ${short(run.id)} started for "${item.label}" (trigger ${opts.trigger}, ` +
       `dryRun=${general.dryRun}, autoPlace=${general.autoPlaceOrder})`,
@@ -196,7 +238,10 @@ async function advance(run: Run, kind: PageKind): Promise<void> {
   let lastSeq = run.history.at(-1)?.seq ?? 0;
   const io: OrchestratorIO = {
     now: Date.now,
-    execute: (command) => executeInTab(tabId, run.id, command),
+    execute: async (command) => {
+      if (run.purpose === 'healthCheck') await collectPageResults(run.id, tabId);
+      return executeInTab(tabId, run.id, command);
+    },
     navigate: async (url) => {
       await chrome.tabs.update(tabId, { url });
     },
@@ -216,6 +261,28 @@ async function advance(run: Run, kind: PageKind): Promise<void> {
     }
     throw e;
   }
+}
+
+// Selector results per page of a running site check. In memory only: a check interrupted by a
+// worker restart is reported as interrupted, not resumed.
+const pageResults = new Map<string, Map<string, CheckResult>>();
+
+async function collectPageResults(runId: string, tabId: number): Promise<void> {
+  try {
+    const { results } = await sendToTab(tabId, 'content.check', {});
+    const all = pageResults.get(runId) ?? new Map<string, CheckResult>();
+    for (const r of results) all.set(r.id, betterResult(all.get(r.id), r));
+    pageResults.set(runId, all);
+  } catch (e) {
+    log.debug('page check failed', e);
+  }
+}
+
+/** Results collected during a site-check run (product page excluded: the quick check has it). */
+export function healthPageResults(runId: string): CheckResult[] {
+  const all = [...(pageResults.get(runId)?.values() ?? [])];
+  pageResults.delete(runId);
+  return all.filter((r) => !r.id.startsWith('product.'));
 }
 
 async function executeInTab(
@@ -265,6 +332,7 @@ export async function abortRun(runId: string, reason = 'stopped by you'): Promis
 
 /** Notifications + watch-item status after a state change. */
 async function afterChange(prev: Run, next: Run, c: RunContext): Promise<void> {
+  if (next.purpose === 'healthCheck') return; // reported by the site check itself
   const label = c.item.label;
   const tabId = next.tabId;
   const q = next.quantity;
