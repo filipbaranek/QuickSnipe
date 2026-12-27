@@ -25,6 +25,9 @@ import { KEYS } from '../storage/keys';
 
 const URL_POLL_MS = 500;
 const SPA_SETTLE_MS = 300;
+/** After a step that should navigate: if the URL is still the same after this long, report the
+ *  page again (single-page checkouts change the step without changing the URL). */
+const NUDGE_AFTER_MS = 8000;
 
 const adapter = findAdapter(location.href);
 if (adapter) start(adapter);
@@ -63,8 +66,8 @@ function start(adapter: AnyShopAdapter): void {
     {
       'content.detect': async () => ({ url: location.href, kind: await detect() }),
 
-      'content.step': async ({ runId, command }) =>
-        executeStep(await driver(), command, {
+      'content.step': async ({ runId, command }) => {
+        const result = await executeStep(await driver(), command, {
           getCvv: async () => {
             const { cvv } = await sendToBackground('vault.cvv', { runId });
             if (cvv) redactor.addSecret(cvv); // never let it reach a log line
@@ -72,7 +75,10 @@ function start(adapter: AnyShopAdapter): void {
           },
           highlight: (el) => highlight(el, stopMessage(command)),
           log,
-        }),
+        });
+        if (result.expectNavigation) nudgeIfNoNavigation();
+        return result;
+      },
 
       'content.sizes': async () => {
         const d = await driver();
@@ -119,6 +125,19 @@ function start(adapter: AnyShopAdapter): void {
     }
   };
   void report();
+
+  let unloading = false;
+  addEventListener('beforeunload', () => (unloading = true));
+  const nudgeIfNoNavigation = () => {
+    const urlAtStep = location.href;
+    setTimeout(() => {
+      if (unloading || location.href !== urlAtStep) return;
+      log.debug('no navigation after the step; reporting the page again');
+      lastUrl = '';
+      void report();
+    }, NUDGE_AFTER_MS);
+  };
+
   let settleTimer: ReturnType<typeof setTimeout> | undefined;
   setInterval(() => {
     if (location.href !== lastUrl) {

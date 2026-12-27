@@ -59,7 +59,8 @@ export class ManifestQuery<K extends string = string> {
         els = els.filter((e) => matchesWords(labelOf(e), words));
       }
       if (spec.notTextKey) {
-        const not = this.words(spec.notTextKey);
+        const keys = typeof spec.notTextKey === 'string' ? [spec.notTextKey] : spec.notTextKey;
+        const not = keys.flatMap((k) => this.words(k));
         els = els.filter((e) => !matchesWords(labelOf(e), not));
       }
       if (els.length)

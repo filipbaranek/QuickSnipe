@@ -94,3 +94,31 @@ export async function waitForOptional<T>(
     throw e;
   }
 }
+
+/**
+ * Resolves once the DOM under `root` has had no mutations for `quietMs` (an SPA finished
+ * rendering), or after `maxMs` at the latest (pages with animations never go fully quiet).
+ */
+export function waitForQuiet(root: Node, opts: { quietMs: number; maxMs: number }): Promise<void> {
+  return new Promise((resolve) => {
+    let quiet = setTimeout(done, opts.quietMs);
+    const max = setTimeout(done, opts.maxMs);
+    const view = (root.ownerDocument ?? (root as Document)).defaultView ?? window;
+    const observer = new view.MutationObserver(() => {
+      clearTimeout(quiet);
+      quiet = setTimeout(done, opts.quietMs);
+    });
+    observer.observe(root, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      characterData: true,
+    });
+    function done() {
+      observer.disconnect();
+      clearTimeout(quiet);
+      clearTimeout(max);
+      resolve();
+    }
+  });
+}

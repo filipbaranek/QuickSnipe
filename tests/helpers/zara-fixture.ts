@@ -122,3 +122,82 @@ export function mountZaraCart(
       ),
   };
 }
+
+export type CheckoutScreen = 'delivery' | 'payment' | 'summary' | 'confirmation';
+
+export interface CheckoutFixtureOptions {
+  /** URL path after /sk/sk/; default: a step-specific URL. "shop/checkout" = single-page. */
+  path?: string;
+  /** Saved addresses on the delivery screen (empty → address form). */
+  addresses?: string[];
+  /** Saved payment options on the payment screen. */
+  payments?: string[];
+  /** Summary screen asks for the CVV. */
+  cvv?: boolean;
+  /** Label of the summary's final button. */
+  payLabel?: string;
+  /** Label of the delivery screen's continue button. */
+  continueLabel?: string;
+}
+
+const radios = (items: string[], cls: string) =>
+  `<ul>${items.map((t) => `<li class="${cls}" role="radio" aria-checked="false">${t}</li>`).join('')}</ul>`;
+
+/** Synthetic Slovak checkout screens. Radios behave like React ones (aria-checked). */
+export function mountZaraCheckout(
+  screen: CheckoutScreen,
+  o: CheckoutFixtureOptions = {},
+): { clicked: string[] } {
+  const defaultPath: Record<CheckoutScreen, string> = {
+    delivery: 'shop/checkout/shipping',
+    payment: 'shop/checkout/payment',
+    summary: 'shop/checkout/summary',
+    confirmation: 'shop/checkout/order-confirmation',
+  };
+  const url = `https://www.zara.com/sk/sk/${o.path ?? defaultPath[screen]}`;
+  (window as unknown as { happyDOM: { setURL(u: string): void } }).happyDOM.setURL(url);
+  const addresses = o.addresses ?? ['Domov – Hlavná 1, Bratislava', 'Práca – Dlhá 5, Košice'];
+  const body: Record<CheckoutScreen, string> = {
+    delivery: `
+      <section class="shipping-method">${radios(
+        [
+          'Doručenie domov · 3,95 EUR',
+          'Vyzdvihnutie v obchode · Zadarmo',
+          'Výdajné miesto · 2,95 EUR',
+        ],
+        'shipping-method__item',
+      )}</section>
+      <section class="shipping-address">${
+        addresses.length
+          ? `<div class="address-list">${radios(addresses, 'address-list__item')}</div>`
+          : '<form><input name="street" autocomplete="address-line1"></form>'
+      }</section>
+      <div class="checkout-footer"><button>Pokračovať v nákupe</button><button>${
+        o.continueLabel ?? 'Pokračovať'
+      }</button></div>`,
+    payment: `
+      <section class="payment-method">${radios(
+        o.payments ?? ['Visa •••• 1234', 'Mastercard •••• 9876', 'PayPal'],
+        'payment-method__item',
+      )}</section>
+      <div class="checkout-footer"><button>Pokračovať</button></div>`,
+    summary: `
+      <section class="payment-method"><p>Visa •••• 1234</p></section>
+      ${o.cvv ? '<label>CVV <input name="cvv" autocomplete="cc-csc"></label>' : ''}
+      <div class="checkout-footer"><button>${o.payLabel ?? 'Autorizovať platbu'}</button></div>`,
+    confirmation: '<h1>Ďakujeme za objednávku</h1><p>Číslo objednávky 0000</p>',
+  };
+  document.body.innerHTML = `<main class="layout-checkout">${body[screen]}</main>`;
+
+  const clicked: string[] = [];
+  for (const r of document.querySelectorAll('[role="radio"]')) {
+    r.addEventListener('click', () => {
+      for (const sib of r.parentElement?.children ?? []) sib.setAttribute('aria-checked', 'false');
+      r.setAttribute('aria-checked', 'true');
+    });
+  }
+  for (const b of document.querySelectorAll('button')) {
+    b.addEventListener('click', () => clicked.push(b.textContent?.trim() ?? ''));
+  }
+  return { clicked };
+}

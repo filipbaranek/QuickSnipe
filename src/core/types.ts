@@ -6,6 +6,8 @@ export type ShopId = string;
 export const PAGE_KINDS = [
   'product',
   'cart',
+  /** A checkout page whose step can't be told from the URL (single-page checkouts). */
+  'checkout',
   'checkout-address',
   'checkout-delivery',
   'checkout-payment',
@@ -16,7 +18,8 @@ export const PAGE_KINDS = [
 ] as const;
 export type PageKind = (typeof PAGE_KINDS)[number];
 
-export const isCheckoutPage = (k: PageKind): boolean => k.startsWith('checkout-');
+export const isCheckoutPage = (k: PageKind): boolean =>
+  k === 'checkout' || k.startsWith('checkout-');
 
 /** Identifies a product variant within a shop (e.g. Zara product id + colour id). */
 export interface ProductRef {

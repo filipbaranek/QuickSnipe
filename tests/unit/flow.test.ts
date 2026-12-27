@@ -107,6 +107,16 @@ describe('decideNext', () => {
     expect(decideNext(allowed, page, T0)).toMatchObject({ command: { type: 'placeOrder' } });
   });
 
+  it('checkout command on the summary page is marked final', () => {
+    const run = at('CHECKOUT');
+    expect(decideNext(run, ctx({ page: 'checkout-review' }), T0)).toMatchObject({
+      command: { type: 'checkout', final: true },
+    });
+    expect(decideNext(run, ctx({ page: 'checkout' }), T0)).toMatchObject({
+      command: { type: 'checkout', final: false },
+    });
+  });
+
   it('fails on login page and on timeout', () => {
     expect(decideNext(at('IN_CART'), ctx({ page: 'login' }), T0)).toMatchObject({
       action: 'fail',

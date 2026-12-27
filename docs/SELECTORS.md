@@ -69,9 +69,28 @@ don't leak. The structure and attributes, which are what I need, stay intact.
    first, or ask anything (gift wrap, login)?
 5. If clicking a line's trash icon asks "are you sure?", say so.
 
-## Zara: checkout (next step)
+## Zara: checkout
 
-Same idea, always masked. Instructions follow with that step.
+Everything here is masked automatically. **Never click the final button** while capturing.
+
+1. From a cart with one cheap item, click **Pokračovať**. On **every** checkout page, until
+   and including the summary page with the final button:
+   - write down the URL path (e.g. `…/shop/checkout/shipping`);
+   - `await qs.probe()` and `copy(await qs.capture())` → `checkout-1.html`, `checkout-2.html`, …
+   - then click Zara's own "Pokračovať" yourself to get to the next page.
+2. Tell me the **exact text of the final button** (e.g. "AUTORIZOVAŤ PLATBU"). It is the
+   most important word in the whole manifest: it's how QuickSnipe recognizes the final step.
+3. Does Zara ask for the **CVV** of your saved card? If so: on which page, and is the field part
+   of the Zara page, or inside a box from the payment provider? (In DevTools, right-click the
+   field → Inspect: an enclosing `<iframe>` means a provider box. QuickSnipe can't fill those.)
+4. Optional, after a real purchase: the URL path of the **order confirmation** page and its
+   heading. Without it, QuickSnipe recognizes the confirmation page by its text.
+
+What the checkout driver does on each page: pick the saved address (or the one matching the
+"saved address hint"), pick the delivery method, pick the saved card (by last 4 digits if
+configured), fill the CVV only if the page asks for it, then click "Pokračovať". It never
+types an address or a card number. On the summary page it clicks nothing except, when every
+guard allows it, the final button.
 
 ## Updating a selector
 

@@ -20,7 +20,8 @@ export function classifyZaraUrl(url: URL): PageKind {
     if (u.checkoutAddress.test(p)) return 'checkout-address';
     if (u.checkoutDelivery.test(p)) return 'checkout-delivery';
     if (u.checkoutPayment.test(p)) return 'checkout-payment';
-    return 'checkout-review';
+    if (u.checkoutReview.test(p)) return 'checkout-review';
+    return 'checkout'; // the driver tells the step from the page content
   }
   if (u.confirmation.test(p)) return 'order-confirmation';
   return 'unknown';

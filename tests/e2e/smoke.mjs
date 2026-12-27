@@ -38,7 +38,11 @@ const PRODUCT = 'https://www.zara.com/sk/sk/lnena-kosela-p01234567.html?v1=36409
 const PATHS = {
   product: '/sk/sk/lnena-kosela-p01234567.html',
   cart: '/sk/sk/shop/cart',
-  checkout: '/sk/sk/shop/checkout/address',
+  shipping: '/sk/sk/shop/checkout/shipping',
+  payment: '/sk/sk/shop/checkout/payment',
+  summary: '/sk/sk/shop/checkout/summary',
+  confirmation: '/sk/sk/shop/checkout/order-confirmation',
+  clearCart: '/sk/sk/qs-test-clear-cart',
 };
 
 // The synthetic shop keeps its cart in localStorage (same origin for all pages).
@@ -111,22 +115,69 @@ const cartHtml = `<!doctype html><html lang="sk"><head><meta charset="utf-8"><ti
       el.querySelector('[aria-label="Odstrániť"]').onclick = () => { cart.splice(+el.dataset.i, 1); save(); render(); };
     }
     document.getElementById('shop').onclick = () => { location.href = '${PATHS.product}'; };
-    document.getElementById('go').onclick = () => { location.href = '${PATHS.checkout}'; };
+    document.getElementById('go').onclick = () => { location.href = '${PATHS.shipping}'; };
   }
   setTimeout(render, 400);
 </script></body></html>`;
 
-const checkoutHtml = `<!doctype html><html lang="sk"><head><meta charset="utf-8"><title>Doručenie</title></head><body>
-<main><h1>Kam vám to máme doručiť?</h1></main></body></html>`;
+// Checkout: shipping → payment → summary → confirmation. Radios behave like React ones.
+const page = (title, main, script = '') =>
+  `<!doctype html><html lang="sk"><head><meta charset="utf-8"><title>${title}</title></head><body>
+<main class="layout-checkout">${main}</main>
+<script>
+  for (const r of document.querySelectorAll('[role="radio"]'))
+    r.addEventListener('click', () => {
+      for (const s of r.parentElement.children) s.setAttribute('aria-checked', 'false');
+      r.setAttribute('aria-checked', 'true');
+      const go = document.getElementById('go');
+      if (go) go.disabled = false;
+    });
+  ${script}
+</script></body></html>`;
+const shippingHtml = page(
+  'Doručenie',
+  `<section class="shipping-method"><ul>
+     <li role="radio" aria-checked="false">Doručenie domov · 3,95 EUR</li>
+     <li role="radio" aria-checked="false">Vyzdvihnutie v obchode · Zadarmo</li></ul></section>
+   <section class="shipping-address"><p>Testovacia adresa 1, Bratislava</p></section>
+   <div class="checkout-footer"><button id="go" disabled>Pokračovať</button></div>`,
+  `document.getElementById('go').onclick = () => { location.href = '${PATHS.payment}'; };`,
+);
+const paymentHtml = page(
+  'Platba',
+  `<section class="payment-method"><ul>
+     <li role="radio" aria-checked="false">Visa •••• 4242</li>
+     <li role="radio" aria-checked="false">PayPal</li></ul></section>
+   <div class="checkout-footer"><button id="go" disabled>Pokračovať</button></div>`,
+  `document.getElementById('go').onclick = () => { location.href = '${PATHS.summary}'; };`,
+);
+const summaryHtml = page(
+  'Súhrn',
+  `<section class="payment-method"><p>Visa •••• 4242</p></section>
+   <div class="checkout-footer"><button id="pay">Autorizovať platbu</button></div>`,
+  `document.getElementById('pay').onclick = () => {
+     localStorage.setItem('qsOrders', String(+(localStorage.getItem('qsOrders') || 0) + 1));
+     localStorage.removeItem('qsCart');
+     location.href = '${PATHS.confirmation}';
+   };`,
+);
+const confirmationHtml = page('Ďakujeme', '<h1>Ďakujeme za objednávku</h1>');
+const clearCartHtml = `<!doctype html><html><body><script>localStorage.removeItem('qsCart');</script>cleared</body></html>`;
 
 const server = https.createServer(
   { key: readFileSync(join(here, 'key.pem')), cert: readFileSync(join(here, 'cert.pem')) },
   (req, res) => {
     const path = (req.url ?? '').split('?')[0];
     const body =
-      { [PATHS.product]: productHtml, [PATHS.cart]: cartHtml, [PATHS.checkout]: checkoutHtml }[
-        path
-      ] ?? null;
+      {
+        [PATHS.product]: productHtml,
+        [PATHS.cart]: cartHtml,
+        [PATHS.shipping]: shippingHtml,
+        [PATHS.payment]: paymentHtml,
+        [PATHS.summary]: summaryHtml,
+        [PATHS.confirmation]: confirmationHtml,
+        [PATHS.clearCart]: clearCartHtml,
+      }[path] ?? null;
     res.writeHead(body ? 200 : 404, { 'content-type': 'text/html; charset=utf-8' });
     res.end(body ?? 'not found');
   },
@@ -220,6 +271,27 @@ async function connect(wsUrl) {
   return { ws, send, evaluate, events };
 }
 
+const DONE_STATES = ['FAILED', 'ABORTED', 'ORDER_PLACED', 'STOPPED_AT_PAY'];
+/** Waits until the run of `itemId` reaches a final or parked state. */
+async function waitRun(bg, itemId) {
+  let run;
+  for (let i = 0; i < 60; i++) {
+    await sleep(500);
+    const rs = await bg.evaluate('qs.runs()');
+    run = rs.active.find((r) => r.itemId === itemId) ?? rs.recent.find((r) => r.itemId === itemId);
+    if (run && DONE_STATES.includes(run.state)) break;
+  }
+  return run;
+}
+const printRun = (run) => {
+  console.log(
+    `\nRun ${run.id.slice(0, 8)} (${run.trigger}): ${run.state}${run.stopReason ? ` (${run.stopReason})` : ''}, size ${run.size}, price ${JSON.stringify(run.price)}`,
+  );
+  for (const h of run.history)
+    console.log(`   ${h.from.padEnd(14)} → ${h.to.padEnd(14)} ${h.event}`);
+  if (run.failure) console.log('   failure:', JSON.stringify(run.failure));
+};
+
 let failed = false;
 try {
   let sw;
@@ -265,29 +337,25 @@ try {
     await sleep(500);
     runs = await bg.evaluate('qs.runs()');
     const r = runs.recent[0] ?? runs.active[0];
-    if (r && ['FAILED', 'ABORTED', 'ORDER_PLACED', 'STOPPED_AT_PAY'].includes(r.state)) break;
+    if (r && DONE_STATES.includes(r.state)) break;
   }
-  const run = runs.recent[0] ?? runs.active[0];
+  const run = runs.active[0] ?? runs.recent[0];
   if (!run) throw new Error('no run was started');
-  console.log(
-    `\nRun ${run.id.slice(0, 8)}: final state ${run.state}, size ${run.size}, price ${JSON.stringify(run.price)}`,
-  );
-  for (const h of run.history)
-    console.log(`   ${h.from.padEnd(14)} → ${h.to.padEnd(14)} ${h.event}`);
-  console.log('   failure:', JSON.stringify(run.failure));
+  printRun(run);
 
   const has = (r, event) => r?.history.some((h) => h.event === event);
   const expected =
     run.size === 'M' &&
     has(run, 'CART_CHECKED(ok)') &&
     has(run, 'QUANTITY_SET(2/2)') &&
-    run.history.some((h) => h.to === 'CHECKOUT') &&
-    run.state === 'FAILED' &&
-    /checkout \(address\) is not implemented/.test(run.failure?.reason ?? '');
+    run.state === 'STOPPED_AT_PAY' &&
+    run.stopReason === 'dryRun' &&
+    run.checkout.delivery === 'done' &&
+    run.checkout.payment === 'done';
   console.log(
     expected
-      ? '\n✓ product → cart (verified, quantity 2 via "+") → checkout; stopped at the (not yet implemented) checkout step as expected'
-      : '\n✗ unexpected outcome',
+      ? '✓ dry run: product → cart (quantity 2 via "+") → shipping → payment (saved card) → stopped at "Autorizovať platbu"'
+      : '✗ unexpected outcome',
   );
   failed = !expected;
 
@@ -331,7 +399,7 @@ try {
     const rs = await bg.evaluate('qs.runs()');
     run2 =
       rs.recent.find((r) => r.itemId === inStock) ?? rs.active.find((r) => r.itemId === inStock);
-    if (run2 && run2.state === 'FAILED') break;
+    if (run2 && DONE_STATES.includes(run2.state)) break;
   }
   console.log(
     `restock (in stock): run trigger ${run2?.trigger}, size ${run2?.size}, state ${run2?.state}`,
@@ -343,13 +411,58 @@ try {
     run2?.trigger === 'restock' &&
     run2?.size === 'L' &&
     has(run2, 'CART_CHECKED(1 other line(s))') && // the 2× M from the first run is still there
-    run2?.history.some((h) => h.to === 'CHECKOUT');
+    run2?.state === 'STOPPED_AT_PAY';
   console.log(
     ok2
       ? '✓ restock found size L, ran in the check tab, and noticed the other item in the cart'
       : '✗ unexpected restock outcome',
   );
   failed ||= !ok2;
+
+  // ---- auto-place ON, dry run OFF: other items in the cart → must stop at pay ----
+  await bg.evaluate(`qs.abort()`);
+  await bg.evaluate(`qs.removeItem('${run.itemId}')`);
+  await bg.evaluate(`qs.removeItem('${inStock}')`);
+  await bg.evaluate(`qs.set({ dryRun: false, autoPlaceOrder: true })`);
+  const guarded = await bg.evaluate(
+    `qs.addItem(${JSON.stringify(PRODUCT)}, ['M'], { triggers: ['onPageOpen'], label: 'Auto M' }).then(i => i.id)`,
+  );
+  await sleep(600);
+  await browser.send('Target.createTarget', { url: PRODUCT });
+  const run3 = await waitRun(bg, guarded);
+  printRun(run3);
+  const clearCart = () =>
+    browser
+      .send('Target.createTarget', { url: `https://www.zara.com${PATHS.clearCart}` })
+      .then(() => sleep(800));
+  const ok3 = run3?.state === 'STOPPED_AT_PAY' && run3?.stopReason === 'cartNotClean';
+  console.log(
+    ok3
+      ? '✓ auto-place ON but the cart held other items: stopped at pay (cartNotClean), not ordered'
+      : '✗ the cart guard did not stop the order',
+  );
+  failed ||= !ok3;
+
+  // ---- auto-place ON, clean cart → places the (synthetic) order ----
+  await bg.evaluate(`qs.abort()`);
+  await clearCart();
+  await browser.send('Target.createTarget', { url: PRODUCT });
+  const run4 = await waitRun(bg, guarded);
+  printRun(run4);
+  const item4 = await bg.evaluate(
+    `qs.settings().then(r => r.settings.watchList.find(i => i.id === '${guarded}'))`,
+  );
+  const ok4 =
+    run4?.state === 'ORDER_PLACED' &&
+    has(run4, 'ORDER_SUBMITTED') &&
+    has(run4, 'CART_CHECKED(ok)') &&
+    item4?.enabled === false;
+  console.log(
+    ok4
+      ? '✓ auto-place ON + clean cart: clicked "Autorizovať platbu" once → ORDER_PLACED, item switched off'
+      : '✗ unexpected auto-place outcome',
+  );
+  failed ||= !ok4;
 
   const logs = await bg.evaluate(
     'qs.logs(40).map(e => `${e.level.padEnd(5)} ${e.scope}: ${e.msg}`)',

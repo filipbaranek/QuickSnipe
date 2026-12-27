@@ -99,6 +99,19 @@ describe('executeStep', () => {
     ]);
   });
 
+  it('checkout on the summary page: no pay button → FAIL, never "continue" there', async () => {
+    const shop = new FakeShop();
+    shop.page = 'checkout-review';
+    shop.driver.locatePlaceOrder = () => Promise.resolve(null);
+    const r = await executeStep(
+      shop.driver,
+      { type: 'checkout', done: {}, delivery: { method: 'home' }, useCvv: false, final: true },
+      deps(),
+    );
+    expect(r.events.at(-1)).toMatchObject({ type: 'FAIL', code: 'ELEMENT_NOT_FOUND' });
+    expect(shop.calls.some((c) => c.startsWith('continue'))).toBe(false);
+  });
+
   it('checkout: does applicable tasks, continues, then reports PAY_READY on the last page', async () => {
     const shop = new FakeShop();
     shop.page = 'checkout-address';

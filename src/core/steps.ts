@@ -20,6 +20,8 @@ export type StepCommand =
       addressHint?: string | undefined;
       cardLast4?: string | undefined;
       useCvv: boolean;
+      /** The order-summary page: only the final button may be clicked here, nothing else. */
+      final?: boolean | undefined;
     }
   | { type: 'stopAtPay'; reason: StopReason }
   | { type: 'placeOrder' };
@@ -39,7 +41,8 @@ export interface StepResult {
   expectNavigation: boolean;
 }
 
-export const PAY_PROBE_TIMEOUT_MS = 1500;
+/** Pay-button lookup on intermediate checkout pages (after the page has settled). */
+export const PAY_PROBE_TIMEOUT_MS = 600;
 export const PAY_LOCATE_TIMEOUT_MS = 5000;
 
 class StepFailure extends Error {
@@ -148,9 +151,17 @@ async function run(
           events.push({ type: 'STEP_DONE', step: task, status: out.status, detail: out.detail });
         }
       }
-      if (await driver.locatePlaceOrder({ timeoutMs: PAY_PROBE_TIMEOUT_MS })) {
+      const timeoutMs = cmd.final ? PAY_LOCATE_TIMEOUT_MS : PAY_PROBE_TIMEOUT_MS;
+      if (await driver.locatePlaceOrder({ timeoutMs })) {
         events.push({ type: 'PAY_READY' });
         return false;
+      }
+      if (cmd.final) {
+        // Never "continue" from the summary page: the only button that moves on is pay.
+        fail(
+          'ELEMENT_NOT_FOUND',
+          'order summary page, but the final pay button was not recognized (or is disabled); not clicking anything else here',
+        );
       }
       await driver.continueCheckout();
       events.push({ type: 'CONTINUED' });

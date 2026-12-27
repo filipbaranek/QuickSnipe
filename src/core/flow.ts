@@ -111,6 +111,7 @@ function rawDecision(run: Run, ctx: FlowContext): Decision {
           addressHint: ctx.checkout.addressHint,
           cardLast4: ctx.checkout.cardLast4,
           useCvv: ctx.checkout.useCvv,
+          final: ctx.page === 'checkout-review',
         });
       }
       // Bounced back to the cart (e.g. stock changed): retry "go to checkout" a few times.

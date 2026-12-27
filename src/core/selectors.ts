@@ -26,7 +26,7 @@ export interface SelectorSpec {
    *  key. Matching is by prefix ("Add" matches "Add to bag"), so … */
   textKey?: string;
   /** … drop elements matching these words, e.g. "Continue shopping" for a "Continue" key. */
-  notTextKey?: string;
+  notTextKey?: string | readonly string[];
   /** Missing is acceptable (e.g. a low-stock badge). */
   optional?: boolean;
   expect?: SelectorExpect;
@@ -53,6 +53,6 @@ export function defineManifest<const M extends SelectorManifest>(m: M): M {
 export function pageGroupOf(kind: PageKind): PageGroup | null {
   if (kind === 'product') return 'product';
   if (kind === 'cart') return 'cart';
-  if (kind.startsWith('checkout-')) return 'checkout';
+  if (kind === 'checkout' || kind.startsWith('checkout-')) return 'checkout';
   return null;
 }

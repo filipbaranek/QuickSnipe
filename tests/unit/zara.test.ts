@@ -5,10 +5,15 @@ import { Logger } from '../../src/core/log';
 import { Redactor } from '../../src/core/redact';
 import { findAdapter, SHOPS } from '../../src/shops/registry';
 import { createZaraStockApi, sizesFromJson, zaraApiUrl } from '../../src/shops/zara/api';
-import { sizeFromLineText, ZaraPageDriver } from '../../src/shops/zara/driver';
+import { cardLast4Of, sizeFromLineText, ZaraPageDriver } from '../../src/shops/zara/driver';
 import { effectiveTexts, ZaraSettingsSchema, zaraLang } from '../../src/shops/zara/settings';
 import { classifyZaraUrl, parseZaraProductRef, zaraLabelFromUrl } from '../../src/shops/zara/urls';
-import { mountZaraCart, mountZaraProduct, PRODUCT_URL } from '../helpers/zara-fixture';
+import {
+  mountZaraCart,
+  mountZaraCheckout,
+  mountZaraProduct,
+  PRODUCT_URL,
+} from '../helpers/zara-fixture';
 
 const u = (s: string) => new URL(s);
 const settings = (over: Record<string, unknown> = {}) => ZaraSettingsSchema.parse(over);
@@ -238,6 +243,125 @@ describe('ZaraPageDriver on a synthetic cart page', () => {
     ['EU 42 · Čierna', 'EU 42'],
     ['Čierna', ''],
   ])('size from line text %j → %j', (text, size) => expect(sizeFromLineText(text)).toBe(size));
+});
+
+describe('ZaraPageDriver on synthetic checkout pages', () => {
+  const chosen = () =>
+    Array.from(document.querySelectorAll('[aria-checked="true"]')).map((e) => e.textContent);
+  const cvv = (v: string | null) => () => Promise.resolve(v);
+
+  it('page kind from the URL, or from the content for a single-page checkout', async () => {
+    mountZaraCheckout('delivery');
+    expect(await driver().detectPage()).toBe('checkout-delivery');
+    mountZaraCheckout('delivery', { path: 'shop/checkout' });
+    expect(await driver().detectPage()).toBe('checkout-delivery');
+    mountZaraCheckout('payment', { path: 'shop/checkout' });
+    expect(await driver().detectPage()).toBe('checkout-payment');
+    mountZaraCheckout('summary', { path: 'shop/checkout' });
+    expect(await driver().detectPage()).toBe('checkout-review');
+    mountZaraCheckout('confirmation');
+    expect(await driver().detectPage()).toBe('order-confirmation');
+    mountZaraCheckout('confirmation', { path: 'some-new-thanks-page.html' });
+    expect(await driver().detectPage()).toBe('order-confirmation');
+  });
+
+  it('delivery: picks the configured method (or a named option)', async () => {
+    mountZaraCheckout('delivery');
+    expect(await driver().selectDelivery({ method: 'home' })).toMatchObject({ status: 'done' });
+    expect(chosen()).toContain('Doručenie domov · 3,95 EUR');
+    expect(await driver().selectDelivery({ method: 'store' })).toMatchObject({ status: 'done' });
+    expect(chosen()).toContain('Vyzdvihnutie v obchode · Zadarmo');
+    expect(await driver().selectDelivery({ method: 'pickupPoint' })).toMatchObject({
+      status: 'done',
+    });
+    expect(await driver().selectDelivery({ method: 'home', optionLabel: 'Express' })).toMatchObject(
+      { status: 'failed' },
+    );
+  });
+
+  it('address: default saved address, or the one matching the hint (hint never echoed)', async () => {
+    mountZaraCheckout('delivery');
+    expect(await driver().confirmAddress()).toMatchObject({ status: 'done' });
+    expect(chosen()).toContain('Domov – Hlavná 1, Bratislava');
+    expect(await driver().confirmAddress('dlhá 5')).toMatchObject({ status: 'done' });
+    expect(chosen()).toContain('Práca – Dlhá 5, Košice');
+    const miss = await driver().confirmAddress('Neexistujúca 9');
+    expect(miss).toMatchObject({ status: 'failed' });
+    expect(JSON.stringify(miss)).not.toContain('Neexistujúca');
+  });
+
+  it('address: refuses to type an address', async () => {
+    mountZaraCheckout('delivery', { addresses: [] });
+    const r = await driver().confirmAddress();
+    expect(r).toMatchObject({ status: 'failed' });
+    expect(JSON.stringify(r)).toContain('never types addresses');
+  });
+
+  it('payment: saved card by last 4 digits, else the selected/first saved card', async () => {
+    mountZaraCheckout('payment');
+    expect(await driver().selectSavedCard('9876')).toMatchObject({ status: 'done' });
+    expect(chosen()).toEqual(['Mastercard •••• 9876']);
+    mountZaraCheckout('payment');
+    expect(await driver().selectSavedCard()).toMatchObject({ status: 'done' });
+    expect(chosen()).toEqual(['Visa •••• 1234']);
+    expect(await driver().selectSavedCard('5555')).toMatchObject({ status: 'failed' });
+  });
+
+  it('payment: no saved card → fails (never types card numbers)', async () => {
+    mountZaraCheckout('payment', { payments: ['Platobná karta', 'PayPal'] });
+    const r = await driver().selectSavedCard();
+    expect(r).toMatchObject({ status: 'failed' });
+    expect(JSON.stringify(r)).toContain('never types card numbers');
+  });
+
+  it('summary: the shown card counts as done; other tasks are not applicable', async () => {
+    mountZaraCheckout('summary');
+    const d = driver();
+    expect(await d.selectSavedCard('1234')).toMatchObject({ status: 'done' });
+    expect(await d.selectDelivery({ method: 'home' })).toEqual({ status: 'notApplicable' });
+    expect(await d.fillCvvIfRequested(cvv('999'))).toEqual({ status: 'notApplicable' });
+  });
+
+  it('CVV: filled from the vault only when the page asks; locked vault → fails', async () => {
+    mountZaraCheckout('summary', { cvv: true });
+    expect(await driver().fillCvvIfRequested(cvv(null))).toMatchObject({ status: 'failed' });
+    expect(await driver().fillCvvIfRequested(cvv('999'))).toMatchObject({ status: 'done' });
+    expect(document.querySelector<HTMLInputElement>('input[name="cvv"]')?.value).toBe('999');
+  });
+
+  it('continue clicks "Pokračovať"; the pay button is found but never clicked by continue', async () => {
+    const delivery = mountZaraCheckout('delivery');
+    expect(await driver().locatePlaceOrder()).toBeNull();
+    await driver().continueCheckout();
+    expect(delivery.clicked).toEqual(['Pokračovať']);
+
+    const summary = mountZaraCheckout('summary');
+    expect((await driver().locatePlaceOrder())?.textContent).toBe('Autorizovať platbu');
+    await expect(driver(300).continueCheckout()).rejects.toThrow(/Continue/);
+    expect(summary.clicked).toEqual([]);
+  });
+
+  it('refuses a "continue" button that looks like paying', async () => {
+    const page = mountZaraCheckout('delivery', {
+      continueLabel: 'Pokračovať – zaplatiť 29,95 EUR',
+    });
+    await expect(driver().continueCheckout()).rejects.toThrow(/looks like the pay button/);
+    expect(page.clicked).toEqual([]);
+  });
+
+  it('placeOrder clicks the final button', async () => {
+    const page = mountZaraCheckout('summary');
+    await driver().placeOrder();
+    expect(page.clicked).toEqual(['Autorizovať platbu']);
+  });
+
+  it.each([
+    ['Visa •••• 1234', '1234'],
+    ['Mastercard **** 9876 (exp. 12/28)', '9876'],
+    ['Karta končiaca na 4321', '4321'],
+    ['Platobná karta', null],
+    ['Objednávka 123456', null],
+  ])('card last 4 of %j → %j', (text, last4) => expect(cardLast4Of(text)).toBe(last4));
 });
 
 describe('registry', () => {
