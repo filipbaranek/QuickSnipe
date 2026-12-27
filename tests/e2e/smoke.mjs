@@ -43,7 +43,12 @@ const PATHS = {
   summary: '/sk/sk/shop/checkout/summary',
   confirmation: '/sk/sk/shop/checkout/order-confirmation',
   clearCart: '/sk/sk/qs-test-clear-cart',
+  drop: '/sk/sk/drop-bunda-p07654321.html',
 };
+const DROP_PRODUCT = `https://www.zara.com${PATHS.drop}?v1=111222333`;
+/** The drop product is sold out until this time; every page load is recorded. */
+let dropAt = Infinity;
+const dropLoads = [];
 
 // The synthetic shop keeps its cart in localStorage (same origin for all pages).
 const productHtml = `<!doctype html><html lang="sk"><head><meta charset="utf-8"><title>Ľanová košeľa</title></head><body>
@@ -72,8 +77,8 @@ const productHtml = `<!doctype html><html lang="sk"><head><meta charset="utf-8">
     b.addEventListener('click', () => {
       const size = b.querySelector('.size-selector-sizes-size__label').textContent;
       const cart = JSON.parse(localStorage.getItem('qsCart') || '[]');
-      const line = cart.find((l) => l.size === size);
-      if (line) line.qty++; else cart.push({ size, qty: 1 });
+      const line = cart.find((l) => l.size === size && l.href === location.pathname + location.search);
+      if (line) line.qty++; else cart.push({ size, qty: 1, href: location.pathname + location.search });
       localStorage.setItem('qsCart', JSON.stringify(cart));
       counter.textContent = String(+counter.textContent + 1);
       panel.hidden = true;
@@ -93,11 +98,10 @@ const cartHtml = `<!doctype html><html lang="sk"><head><meta charset="utf-8"><ti
       main.innerHTML = '<div class="shop-cart-empty"><h2>Váš košík je prázdny</h2></div>';
       return;
     }
-    const href = '${PATHS.product}?v1=364090443';
     main.innerHTML = '<div class="shop-cart-items">' + cart.map((l, i) =>
       '<div class="shop-cart-item" data-i="' + i + '">' +
-        '<a href="' + href + '"><img alt=""></a>' +
-        '<a class="shop-cart-item-header__name" href="' + href + '">Ľanová košeľa</a>' +
+        '<a href="' + l.href + '"><img alt=""></a>' +
+        '<a class="shop-cart-item-header__name" href="' + l.href + '">Ľanová košeľa</a>' +
         '<span class="shop-cart-item-details-base__size">' + l.size + ' | ECRU</span>' +
         '<div class="quantity-selector">' +
           '<button class="quantity-selector__decrease" aria-label="Znížiť">−</button>' +
@@ -168,6 +172,17 @@ const server = https.createServer(
   { key: readFileSync(join(here, 'key.pem')), cert: readFileSync(join(here, 'cert.pem')) },
   (req, res) => {
     const path = (req.url ?? '').split('?')[0];
+    if (path === PATHS.drop) {
+      dropLoads.push(Date.now());
+      const live = Date.now() >= dropAt;
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(
+        live
+          ? productHtml
+          : productHtml.replaceAll(/size-(in-stock|low-on-stock)"/g, 'size-coming-soon"'),
+      );
+      return;
+    }
     const body =
       {
         [PATHS.product]: productHtml,
@@ -463,6 +478,44 @@ try {
       : '✗ unexpected auto-place outcome',
   );
   failed ||= !ok4;
+
+  // ---- timed drop: tab opens early, reloads at the drop time, buys as soon as it's live ----
+  await clearCart();
+  await bg.evaluate(`qs.set({ dryRun: true, autoPlaceOrder: false })`);
+  const announced = Date.now() + 45_000;
+  dropAt = announced + 4000; // the shop is a bit late: the first reload still shows "coming soon"
+  const dropItem = await bg.evaluate(
+    `qs.addItem(${JSON.stringify(DROP_PRODUCT)}, ['M'], { label: 'Drop M', drop: { at: ${announced}, leadSec: 30, refreshSec: 3 } }).then(i => i.id)`,
+  );
+  await sleep(1000);
+  const itemStatus = () =>
+    bg.evaluate(
+      `chrome.storage.local.get('items.status').then(r => r['items.status']['${dropItem}'])`,
+    );
+  const scheduled = await itemStatus();
+  await sleep(announced - Date.now());
+  const run5 = await waitRun(bg, dropItem);
+  if (run5) printRun(run5);
+  const rel = dropLoads.map((t) => ((t - announced) / 1000).toFixed(1));
+  const firstReload = dropLoads.find((t) => t >= announced);
+  const reaction = run5 ? run5.startedAt - dropAt : NaN;
+  console.log(
+    `drop: status before "${scheduled.status}", page loads at T${rel.map((x) => (x >= 0 ? `+${x}` : x)).join(' s, T')} s; run started ${(reaction / 1000).toFixed(1)} s after the shop released it`,
+  );
+  const ok5 =
+    scheduled.status === 'SCHEDULED' &&
+    dropLoads[0] < announced && // opened early
+    dropLoads.filter((t) => t < announced).length === 1 && // and didn't refresh before T
+    firstReload - announced < 1500 && // reloaded right at T
+    run5?.trigger === 'timedDrop' &&
+    run5?.state === 'STOPPED_AT_PAY' &&
+    reaction < 8000;
+  console.log(
+    ok5
+      ? '✓ timed drop: opened early, reloaded at the drop time, kept refreshing, then bought (dry run)'
+      : '✗ unexpected timed-drop outcome',
+  );
+  failed ||= !ok5;
 
   const logs = await bg.evaluate(
     'qs.logs(40).map(e => `${e.level.padEnd(5)} ${e.scope}: ${e.msg}`)',

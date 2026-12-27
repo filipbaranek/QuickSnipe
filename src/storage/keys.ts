@@ -8,4 +8,5 @@ export const KEYS = {
   /** session */ logs: 'logs',
   /** local */ itemStatus: 'items.status',
   /** session */ probeTabs: 'probes.tabs',
+  /** session */ drops: 'drops.active',
 } as const;

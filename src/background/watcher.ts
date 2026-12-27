@@ -3,7 +3,8 @@
 // Uses the shop's JSON endpoint if enabled and valid, otherwise loads the product page in an
 // inactive tab and reads the sizes there.
 
-import { hasTrigger, shouldWatch, type ItemStatus } from '../core/items';
+import { dropOpenAt, dropPhase } from '../core/drop';
+import { hasTrigger, pendingDrop, shouldWatch, type ItemStatus } from '../core/items';
 import { Mutex } from '../core/mutex';
 import { earliestDue, nextDueAt } from '../core/scheduler';
 import { pickSize } from '../core/sizes';
@@ -11,6 +12,7 @@ import type { WatchItem } from '../core/settings/schema';
 import type { SizeOption } from '../core/types';
 import { getAdapter, shopSettingsOf } from '../shops/registry';
 import { emptyStatus } from '../storage/item-repo';
+import { stopDrop, syncDropAlarms } from './drops';
 import { notify } from './notifications';
 import {
   blockingRun,
@@ -20,7 +22,7 @@ import {
   type RunContext,
   type StartResult,
 } from './runtime';
-import { items, log, probes, runs, settingsRepo } from './services';
+import { drops, items, log, probes, runs, settingsRepo } from './services';
 import { closeTab, focusTab, sendToTab, waitForContent } from './tabs';
 
 export const POLL_ALARM = 'qs-poll';
@@ -35,6 +37,7 @@ const pollMutex = new Mutex();
 export async function reconcile(): Promise<void> {
   const { settings } = await settingsRepo.load();
   const active = await runs.active();
+  const sessions = await drops.all();
   const now = Date.now();
   await items.replaceAll((cur) => {
     const next: Record<string, ItemStatus> = {};
@@ -43,6 +46,7 @@ export async function reconcile(): Promise<void> {
       const shopOn = !!adapter && adapter.isEnabled(shopSettingsOf(adapter, settings));
       const s = cur[item.id] ?? emptyStatus(now);
       const polls = hasTrigger(item, 'restock');
+      const drop = pendingDrop(item, s, now);
       if (active.some((r) => r.itemId === item.id)) {
         next[item.id] = { ...s, status: 'RUNNING' };
       } else if (!shouldWatch(item, shopOn)) {
@@ -51,7 +55,32 @@ export async function reconcile(): Promise<void> {
           status: s.status === 'PAUSED' ? 'PAUSED' : 'DISABLED',
           nextDueAt: undefined,
         };
-      } else if (s.status === 'DISABLED' || s.status === 'RUNNING') {
+      } else if (s.status === 'PAUSED') {
+        next[item.id] = s;
+      } else if (sessions[item.id]) {
+        // Drop tab open: the drop owns the item (no restock polling meanwhile).
+        next[item.id] = { ...s, status: 'WATCHING', nextDueAt: undefined };
+      } else if (drop) {
+        // A scheduled drop takes over the item until it's over.
+        const opens = dropOpenAt(drop);
+        next[item.id] = {
+          ...s,
+          status: 'SCHEDULED',
+          nextDueAt: opens,
+          message:
+            dropPhase(drop, now) === 'open'
+              ? 'drop window running: opening the page'
+              : `drop ${new Date(drop.at).toLocaleString()} (page opens ${new Date(opens).toLocaleTimeString()})`,
+        };
+      } else if (!polls && !hasTrigger(item, 'onPageOpen')) {
+        // Only a timed drop, and it's over (or was handled).
+        next[item.id] = {
+          ...s,
+          status: 'DONE',
+          nextDueAt: undefined,
+          message: s.status === 'DONE' ? s.message : 'the drop is over',
+        };
+      } else if (s.status === 'DISABLED' || s.status === 'RUNNING' || s.status === 'SCHEDULED') {
         next[item.id] = {
           ...s,
           status: 'WATCHING',
@@ -70,6 +99,7 @@ export async function reconcile(): Promise<void> {
     }
     return next;
   });
+  await syncDropAlarms();
   await scheduleNextPoll();
 }
 
@@ -87,29 +117,29 @@ export async function scheduleNextPoll(): Promise<void> {
   await chrome.alarms.create(POLL_ALARM, { when: Math.max(due, Date.now() + 1000) });
 }
 
-/** "Start" in the UI: watch again from now. */
+/** "Start" in the UI: watch again from now (a handled drop whose window still runs re-opens). */
 export async function arm(itemId: string): Promise<void> {
-  const { settings } = await settingsRepo.load();
-  const item = settings.watchList.find((i) => i.id === itemId);
-  const polls = !!item && hasTrigger(item, 'restock');
   await items.update(itemId, (s) => ({
     ...s,
-    status: 'WATCHING',
+    status: 'DISABLED', // "recompute": reconcile derives the right status from the triggers
     failures: 0,
     message: undefined,
-    nextDueAt: polls ? Date.now() + 1000 : undefined,
+    dropDoneAt: undefined,
+    nextDueAt: undefined,
   }));
-  await scheduleNextPoll();
+  await reconcile();
 }
 
-/** "Stop" in the UI. */
+/** "Stop" in the UI (also stops an open drop: the tab stays, it just isn't refreshed). */
 export async function pause(itemId: string): Promise<void> {
+  await stopDrop(itemId);
   await items.update(itemId, (s) => ({
     ...s,
     status: 'PAUSED',
     nextDueAt: undefined,
     message: 'stopped by you',
   }));
+  await syncDropAlarms();
   await scheduleNextPoll();
 }
 

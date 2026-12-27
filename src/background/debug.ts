@@ -40,6 +40,7 @@ async function findItem(idOrLabel: string): Promise<WatchItem> {
 const HELP = `
 QuickSnipe debug commands (await the async ones):
   Pages (uses the shop tab you're looking at):
+    await qs.addItem(url, ['M'], { drop: { at: '2026-12-31T15:00' } })   timed drop
     await qs.probe()               which selectors match on the current page
     copy(JSON.stringify(await qs.probe(), null, 1))   … copied, to send
     copy(await qs.capture())       copy a cleaned HTML snapshot (text masked except product pages)
@@ -94,8 +95,17 @@ export const debugApi = {
   addItem: async (
     url: string,
     sizes: string[],
-    opts: { quantity?: number; maxPrice?: number; triggers?: TriggerKind[]; label?: string } = {},
+    opts: {
+      quantity?: number;
+      maxPrice?: number;
+      triggers?: Exclude<TriggerKind, 'timedDrop'>[];
+      label?: string;
+      /** Timed drop: { at: '2026-12-31T15:00', leadSec?, refreshSec?, windowMin? } (local time). */
+      drop?: { at: string | number; leadSec?: number; refreshSec?: number; windowMin?: number };
+    } = {},
   ) => {
+    const at = opts.drop && new Date(opts.drop.at).getTime();
+    if (opts.drop && !Number.isFinite(at)) throw new Error('drop.at is not a date');
     const adapter = findAdapter(url);
     if (!adapter) throw new Error('no shop adapter for this URL');
     const u = new URL(url);
@@ -110,7 +120,10 @@ export const debugApi = {
       sizes,
       quantity: opts.quantity ?? 1,
       maxPrice: opts.maxPrice,
-      triggers: (opts.triggers ?? ['restock']).map((kind) => ({ kind })),
+      triggers: [
+        ...(opts.triggers ?? (opts.drop ? [] : ['restock'])).map((kind) => ({ kind })),
+        ...(opts.drop ? [{ ...opts.drop, kind: 'timedDrop', at }] : []),
+      ],
       createdAt: Date.now(),
     });
     await settingsRepo.update((s) => ({ ...s, watchList: [...s.watchList, item] }));

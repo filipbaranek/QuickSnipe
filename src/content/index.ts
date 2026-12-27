@@ -53,13 +53,14 @@ function start(adapter: AnyShopAdapter): void {
     if (area === 'local' && changes[KEYS.settings]) context = loadContext();
   });
 
-  const driver = async (): Promise<PageDriver> => {
+  const driver = async (timeoutMs?: number): Promise<PageDriver> => {
     const { settings, shop } = await context;
     return adapter.createDriver(document, shop, {
       log,
-      stepTimeoutMs: settings.general.stepTimeoutSec * 1000,
+      stepTimeoutMs: timeoutMs ?? settings.general.stepTimeoutSec * 1000,
     });
   };
+  let reloadTimer: ReturnType<typeof setTimeout> | undefined;
   const detect = async (): Promise<PageKind> => (await driver()).detectPage();
 
   installContentRouter(
@@ -80,9 +81,17 @@ function start(adapter: AnyShopAdapter): void {
         return result;
       },
 
-      'content.sizes': async () => {
-        const d = await driver();
+      'content.sizes': async ({ timeoutMs }) => {
+        const d = await driver(timeoutMs);
         return { info: await d.getProductInfo(), sizes: await d.getSizes({ allowOpen: true }) };
+      },
+
+      // Timed drop: the page itself times the reload, so the background can sleep between page
+      // loads. In the smoke test the shop sees the request ~0.6 s after the drop time.
+      'content.reloadAt': ({ at }) => {
+        clearTimeout(reloadTimer);
+        reloadTimer = setTimeout(() => location.reload(), Math.max(0, at - Date.now()));
+        return Promise.resolve({});
       },
 
       'content.probe': async () => {

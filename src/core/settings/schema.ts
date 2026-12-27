@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DROP_LEAD_MIN_SEC, DROP_REFRESH_MIN_SEC, DROP_WINDOW_MAX_MIN } from '../drop';
 import { POLL_MIN_SEC } from '../scheduler';
 
 export const SETTINGS_VERSION = 1;
@@ -6,12 +7,26 @@ export const SETTINGS_VERSION = 1;
 // ---- Triggers -------------------------------------------------------------------------------
 // A discriminated union (like std::variant with a tag). New trigger kinds (e.g. timedDrop) are
 // added here and in src/core/triggers/; the compiler then points at every switch to update.
+export const TimedDropTriggerSchema = z.object({
+  kind: z.literal('timedDrop'),
+  /** Drop time as epoch ms (compared with your computer's clock). */
+  at: z.int().positive(),
+  /** Open the product page this long before the drop. */
+  leadSec: z.int().min(DROP_LEAD_MIN_SEC).max(900).default(120),
+  /** Reload interval after the drop time, until a wanted size is available. */
+  refreshSec: z.int().min(DROP_REFRESH_MIN_SEC).max(60).default(5),
+  /** Give up this long after the drop time. */
+  windowMin: z.int().min(1).max(DROP_WINDOW_MAX_MIN).default(10),
+});
+
 export const TriggerConfigSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('restock') }),
   z.object({ kind: z.literal('onPageOpen') }),
+  TimedDropTriggerSchema,
 ]);
 export type TriggerConfig = z.infer<typeof TriggerConfigSchema>;
 export type TriggerKind = TriggerConfig['kind'];
+export type TimedDropTrigger = z.infer<typeof TimedDropTriggerSchema>;
 
 // ---- Watch list -----------------------------------------------------------------------------
 export const ProductRefSchema = z.object({

@@ -12,7 +12,7 @@ import {
 import { Redactor } from '../core/redact';
 import { ChromeKV } from '../storage/kv';
 import { KEYS } from '../storage/keys';
-import { ItemStatusRepo, ProbeTabRepo } from '../storage/item-repo';
+import { DropRepo, ItemStatusRepo, ProbeTabRepo } from '../storage/item-repo';
 import { RunRepo } from '../storage/run-repo';
 import { SettingsRepo } from '../storage/settings-repo';
 import { VaultService } from '../storage/vault-service';
@@ -46,6 +46,7 @@ export const settingsRepo = new SettingsRepo(local);
 export const runs = new RunRepo(local, session);
 export const items = new ItemStatusRepo(local);
 export const probes = new ProbeTabRepo(session);
+export const drops = new DropRepo(session);
 export const vault = new VaultService(local, session, {
   // The decrypted CVV is registered with the redactor so it can never appear in a log line.
   onUnlock: (s) => {

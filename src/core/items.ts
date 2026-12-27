@@ -1,12 +1,14 @@
 // Watch-item status (separate from the per-run state machine) and the pure rules around it.
 
 import type { Run } from './fsm';
-import type { WatchItem } from './settings/schema';
+import { dropPhase } from './drop';
+import type { TimedDropTrigger, WatchItem } from './settings/schema';
 import type { ProductRef, SizeOption } from './types';
 
 export const ITEM_STATUSES = [
   'DISABLED', // not enabled, or no restock trigger
-  'WATCHING', // restock polling active
+  'WATCHING', // armed: restock polling, waiting for the page to open, or a drop in progress
+  'SCHEDULED', // a timed drop is coming up (the tab opens shortly before)
   'RUNNING', // a purchase run is in progress
   'PAUSED', // you stopped it (popup "stop"); "start" re-arms
   'DONE', // run reached the pay step or placed the order; re-arm to watch again
@@ -26,10 +28,27 @@ export interface ItemStatus {
   lastSource?: 'api' | 'dom' | undefined;
   message?: string | undefined;
   lastRunId?: string | undefined;
+  /** `at` of the last timed drop that was handled (one-shot: it isn't scheduled again). */
+  dropDoneAt?: number | undefined;
 }
 
 export const hasTrigger = (item: WatchItem, kind: WatchItem['triggers'][number]['kind']) =>
   item.triggers.some((t) => t.kind === kind);
+
+/** The item's timed-drop trigger, if it has one. */
+export const dropTrigger = (item: WatchItem): TimedDropTrigger | undefined =>
+  item.triggers.find((t): t is TimedDropTrigger => t.kind === 'timedDrop');
+
+/** A drop that is still to come or in progress (not handled yet, window not over). */
+export function pendingDrop(
+  item: WatchItem,
+  status: Pick<ItemStatus, 'dropDoneAt'> | undefined,
+  now: number,
+): TimedDropTrigger | undefined {
+  const d = dropTrigger(item);
+  if (!d || status?.dropDoneAt === d.at || dropPhase(d, now) === 'over') return undefined;
+  return d;
+}
 
 /** Armed = enabled with at least one trigger. Polling only happens for the restock trigger. */
 export function shouldWatch(item: WatchItem, shopEnabled: boolean): boolean {

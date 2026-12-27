@@ -1,3 +1,4 @@
+import type { DropSession } from '../core/drop';
 import type { ItemStatus } from '../core/items';
 import { Mutex } from '../core/mutex';
 import type { KVStore } from './kv';
@@ -62,6 +63,45 @@ export class ProbeTabRepo {
       const m = await this.list();
       delete m[String(tabId)];
       await this.session.set(KEYS.probeTabs, m);
+    });
+  }
+}
+
+/** Timed drops in progress, by item id (session: a browser restart re-opens them if the
+ *  window is still running). */
+export class DropRepo {
+  private readonly mutex = new Mutex();
+  constructor(private readonly session: KVStore) {}
+
+  async all(): Promise<Record<string, DropSession>> {
+    return (await this.session.get<Record<string, DropSession>>(KEYS.drops)) ?? {};
+  }
+  async get(itemId: string): Promise<DropSession | undefined> {
+    return (await this.all())[itemId];
+  }
+  async byTab(tabId: number): Promise<DropSession | undefined> {
+    return Object.values(await this.all()).find((d) => d.tabId === tabId);
+  }
+  put(d: DropSession): Promise<void> {
+    return this.mutex.run(async () => {
+      await this.session.set(KEYS.drops, { ...(await this.all()), [d.itemId]: d });
+    });
+  }
+  update(itemId: string, fn: (d: DropSession) => DropSession): Promise<DropSession | undefined> {
+    return this.mutex.run(async () => {
+      const all = await this.all();
+      const cur = all[itemId];
+      if (!cur) return undefined;
+      all[itemId] = fn(cur);
+      await this.session.set(KEYS.drops, all);
+      return all[itemId];
+    });
+  }
+  remove(itemId: string): Promise<void> {
+    return this.mutex.run(async () => {
+      const all = await this.all();
+      delete all[itemId];
+      await this.session.set(KEYS.drops, all);
     });
   }
 }

@@ -31,7 +31,13 @@ export interface MessageMap {
 export interface ContentMessageMap {
   'content.detect': { req: Empty; res: { url: string; kind: PageKind } };
   'content.step': { req: { runId: string; command: StepCommand }; res: StepResult };
-  'content.sizes': { req: Empty; res: { info: ProductInfo; sizes: SizeOption[] } };
+  /** `timeoutMs` overrides the step timeout (drops need a quick answer). */
+  'content.sizes': {
+    req: { timeoutMs?: number | undefined };
+    res: { info: ProductInfo; sizes: SizeOption[] };
+  };
+  /** Reload the page at this time (epoch ms). A new request replaces a pending one. */
+  'content.reloadAt': { req: { at: number }; res: Empty };
   'content.probe': { req: Empty; res: ProbeReport };
   'content.capture': { req: { mask?: boolean | undefined }; res: CaptureResult };
 }

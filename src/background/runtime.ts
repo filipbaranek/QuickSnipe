@@ -4,6 +4,7 @@
 // - watchdog for time budgets, tab-closed handling, and item status updates after a run
 
 import { STOP_TEXTS } from '../core/stop-reasons';
+import { dropRunEnded, handleDropPage } from './drops';
 import type { AnyShopAdapter } from '../core/adapter';
 import { NavigatedAwayError } from '../core/errors';
 import type { FlowContext } from '../core/flow';
@@ -17,7 +18,7 @@ import type { StepCommand, StepResult } from '../core/steps';
 import type { PageKind } from '../core/types';
 import { findAdapter, getAdapter, shopSettingsOf } from '../shops/registry';
 import { notify } from './notifications';
-import { items, log, probes, runs, settingsRepo, vault } from './services';
+import { drops, items, log, probes, runs, settingsRepo, vault } from './services';
 import { closeTab, ContentError, sameUrl, sendToTab, tabExists } from './tabs';
 import { scheduleNextPoll } from './watcher';
 
@@ -95,6 +96,12 @@ export function handlePageReady(tabId: number, url: string, kind: PageKind): Pro
     const run = await runs.byTab(tabId);
     if (run) return advance(run, kind);
     if (await probes.has(tabId)) return; // background stock-check tab
+    const drop = await drops.byTab(tabId);
+    if (drop) {
+      return handleDropPage(drop, kind, (item, tab) =>
+        startRunLocked(item, { trigger: 'timedDrop', tabId: tab, kind: 'product' }),
+      );
+    }
     await maybeStartOnPageOpen(tabId, url, kind);
   });
 }
@@ -320,6 +327,8 @@ async function afterChange(prev: Run, next: Run, c: RunContext): Promise<void> {
       watchList: s.watchList.map((i) => (i.id === next.itemId ? { ...i, enabled: false } : i)),
     }));
   }
+  // A drop whose run found the size sold out again goes back to refreshing (overrides status).
+  if (next.trigger === 'timedDrop') await dropRunEnded(next);
   await scheduleNextPoll();
 }
 

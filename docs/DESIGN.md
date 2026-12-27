@@ -16,7 +16,7 @@ Status: **draft, awaiting approval**. Nothing is implemented yet.
 | 8   | Quantity          | Adjusted in cart; if limited by the shop → continue with allowed amount + notify.                                                                                                      |
 | 9   | Polling           | Default 60 s, minimum 30 s (MV3 `chrome.alarms` floor), ±20 % jitter, exponential back-off on errors (×2, cap 15 min). Purchase runs in a dedicated **foreground** tab.                |
 | 10  | Full check        | Removes only the item it added; refuses to start if reference product is already in cart.                                                                                              |
-| 11  | Timed drop        | Added to scope (step 3f), see §6.                                                                                                                                                      |
+| 11  | Timed drop        | Implemented, see §6.                                                                                                                                                                   |
 | 12  | Bundler           | **esbuild** (reasoning in §2).                                                                                                                                                         |
 
 ---
@@ -235,7 +235,7 @@ type StepOutcome =
 
 ```ts
 type TriggerConfig = { kind: 'restock' } | { kind: 'onPageOpen' };
-// step 3f: | { kind: 'timedDrop'; at: string /* ISO */; leadSec: number; refreshSec: number; windowMin: number }
+// | { kind: 'timedDrop'; at: number /* epoch ms */; leadSec: number; refreshSec: number; windowMin: number }
 
 interface Trigger<C extends TriggerConfig = TriggerConfig> {
   kind: C['kind'];
@@ -247,9 +247,10 @@ interface Trigger<C extends TriggerConfig = TriggerConfig> {
 
 - **restock:** the scheduler keeps a `nextDueAt` for each item and reschedules a single `chrome.alarms` alarm for the earliest one. A check calls `stockApi` first. If the API is missing or its response fails validation, the check loads the product page in an inactive tab, reads `getSizes()` and closes the tab. The trigger fires when any size in the item's list is available.
 - **onPageOpen:** the content script reports `pageOpened(url, kind)`. If the page matches an enabled item with this trigger, the flow runs in that same tab.
-- **timedDrop (step 3f):** for a drop at a known time. The restock poll (≥ 30 s, default 60 s) is the wrong tool there: it would be on average ~30 s and at worst over a minute late. Instead:
+- **timedDrop:** for a drop at a known time. The restock poll (≥ 30 s, default 60 s) is the wrong tool there: it would be on average ~30 s and at worst over a minute late. Instead:
   - An alarm at `at − leadSec` (default 2 min) opens the product page in a **foreground** tab, so you can see it and the page is loaded and logged in.
-  - At `at` exactly, measured by a timer in the live worker rather than an alarm, which may fire late, the tab reloads. It then reloads every `refreshSec` (default 5 s, minimum 3 s, ± jitter) until a wanted size is available. At that point the purchase runs in the same tab.
+  - At `at` the tab reloads, timed by a timer in the page itself (alarms can fire late; one is kept as a backstop). It then reloads every `refreshSec` (default 5 s, minimum 3 s, ± jitter) until a wanted size is available. At that point the purchase runs in the same tab.
+  - If the size sells out again before it's in the cart, refreshing resumes until the window ends.
   - The burst stops after `windowMin` (default 10 min, maximum 30) or once the run starts. It is a one-shot: afterwards the trigger is spent.
   - This is what a person refreshing at a drop does, bounded in time. If the shop shows a queue or waiting room, the tab waits in it like you would. Nothing bypasses it.
   - The computer's clock must be right (NTP), since `at` is compared with the system time.

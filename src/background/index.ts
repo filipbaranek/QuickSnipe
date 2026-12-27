@@ -2,6 +2,7 @@
 // Chrome starts it on demand for events and kills it when idle, so every listener must be
 // registered synchronously at top level on each start (like connecting signals before exec()).
 
+import { isDropAlarm, onDropAlarm } from './drops';
 import type { VaultReply } from '../core/messages';
 import type { Result } from '../core/result';
 import { GeneralSettingsSchema } from '../core/settings/schema';
@@ -55,6 +56,7 @@ chrome.runtime.onInstalled.addListener((details) => {
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === POLL_ALARM) void pollDue().catch(logError('stock polling'));
   else if (alarm.name === WATCHDOG_ALARM) void watchdog().catch(logError('watchdog'));
+  else if (isDropAlarm(alarm.name)) void onDropAlarm(alarm.name).catch(logError('timed drop'));
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
