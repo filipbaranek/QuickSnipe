@@ -75,7 +75,7 @@ export function nextItemStatus(i: StatusInput): ItemStatus {
       message:
         dropPhase(drop, now) === 'open'
           ? 'drop window running: opening the page'
-          : `drop ${new Date(drop.at).toLocaleString()} (page opens ${new Date(opens).toLocaleTimeString()})`,
+          : `the page opens at ${new Date(opens).toLocaleTimeString()}`,
     };
   }
   if (s.status === 'WATCHING') {

@@ -189,6 +189,109 @@ const scenarios = {
     );
   },
 
+  // The popup and the options page, used like a person would.
+  async ui({ bg, open, openUi, check, status, note }) {
+    const settings = () => bg.evaluate('qs.settings().then(r => r.settings)');
+    const options = await openUi('options.html', { height: 1500 });
+
+    await options.fill('#general-pollIntervalSec', '5');
+    const refused = await options.waitText('Not saved');
+    await options.fill('#general-pollIntervalSec', '45');
+    await until(async () => (await settings()).general.pollIntervalSec === 45);
+    await options.fill('#zara-referenceProductUrl', PRODUCT);
+    await options.fill('#zara-referenceSize', 'M');
+    const s = await until(async () => {
+      const x = await settings();
+      return x.shops.zara?.referenceSize === 'M' ? x : null;
+    });
+    check(
+      refused && s?.general.pollIntervalSec === 45 && s.shops.zara.referenceProductUrl === PRODUCT,
+      'options: settings are saved as you type them, invalid values are refused with a message',
+      s,
+    );
+
+    // Popup on a product page → add the product with sizes picked from the page.
+    await open(PRODUCT);
+    const tabId = await until(() =>
+      bg.evaluate(
+        `chrome.tabs.query({ url: 'https://www.zara.com/*' }).then(t => t.find(x => x.status === 'complete')?.id)`,
+      ),
+    );
+    const popup = await openUi(`popup.html?tab=${tabId}`, { width: 370, height: 560 });
+    await popup.click('Add this product');
+    await popup.click('M', '#add .chips');
+    await popup.click('L', '#add .chips');
+    await popup.shot('popup-add');
+    await popup.click('Save', '#add');
+    const item = await until(async () => (await settings()).watchList[0]);
+    check(
+      item?.sizes.join() === 'M,L' && item.label === 'Ľanová košeľa' && item.product.colorId,
+      'popup: "Add this product" read name and sizes from the page and saved the item',
+      item,
+    );
+
+    await popup.click('Stop', '#items');
+    const paused = await until(async () => (await status(item.id))?.status === 'PAUSED');
+    await popup.click('Start', '#items');
+    const restarted = await until(async () =>
+      ['ARMING', 'WATCHING', 'RUNNING'].includes((await status(item.id))?.status),
+    );
+    check(paused && restarted, 'popup: Stop and Start', await status(item.id));
+
+    // Timed drop through the editor dialog.
+    await options.click('Add product');
+    await options.fill('#editor [name=url]', DROP_PRODUCT);
+    await options.fill('#editor [name=sizes]', 'S, M');
+    await options.fill('#editor [name=restock]', false);
+    await options.fill('#editor [name=timedDrop]', true);
+    await options.fill('#editor [name=dropAt]', '2099-12-31T15:00');
+    await options.shot('options-editor');
+    await options.click('Save', '#editor');
+    const drop = await until(async () => (await settings()).watchList[1]);
+    const at = await bg.evaluate(`new Date('2099-12-31T15:00').getTime()`);
+    check(
+      drop?.triggers.length === 1 &&
+        drop.triggers[0].kind === 'timedDrop' &&
+        drop.triggers[0].at === at,
+      'options: added a timed drop at the local time that was entered',
+      drop,
+    );
+
+    // CVV vault: encrypted on disk, wrong password refused.
+    for (const f of [1, 2]) {
+      await options.fill(`#vault .field:nth-of-type(${f}) input`, 'correct horse');
+    }
+    await options.fill('#vault .field:nth-of-type(3) input', '739');
+    await options.click('Create vault', '#vault');
+    await options.click('Lock / forget secrets', '#vault');
+    await options.waitText('Locked. The CVV');
+    await options.fill('#vault input', 'wrong password');
+    await options.click('Unlock', '#vault');
+    const wrong = await options.waitText('Wrong password');
+    await popup.fill('#vault input', 'correct horse');
+    await popup.click('Unlock CVV', '#vault');
+    const unlocked = await popup.waitText('CVV is unlocked');
+    const disk = await bg.evaluate(`chrome.storage.local.get(null).then(JSON.stringify)`);
+    check(
+      wrong && unlocked && disk.includes('vault.blob') && !/"739"|"cvv"|correct horse/.test(disk),
+      'vault: created, locked, wrong password refused, unlocked from the popup; no plain CVV on disk',
+      { wrong, unlocked },
+    );
+
+    await until(
+      async () =>
+        (await bg.evaluate(`chrome.storage.local.get('health.active')`))['health.active'] === null,
+    );
+    await options.waitText('passed');
+    for (const dark of [false, true]) {
+      await options.shot(`options-${dark ? 'dark' : 'light'}`, dark);
+      await popup.shot(`popup-${dark ? 'dark' : 'light'}`, dark);
+    }
+    const errors = [...options.exceptions(), ...popup.exceptions()];
+    check(errors.length === 0, 'no script errors in the popup or options page', errors);
+    note(`mode shown: ${await popup.evaluate(`document.getElementById('mode').innerText`)}`);
+  },
+
   async siteCheck({ bg, shop, setCart, getCart, orders, check, addItem, status, note }) {
     const waitStatus = (id, want) =>
       until(async () => {

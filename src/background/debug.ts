@@ -1,17 +1,13 @@
 // `qs` debug handle for the service-worker DevTools console (brave://extensions → QuickSnipe →
-// "service worker"). Until the popup/options UI exists, this is how you drive the extension.
+// "service worker"): everything the UI can do, plus diagnostics (probe, capture, logs, storage).
 // Type `qs.help()` for the list. Output is redacted like the logs.
 
 import { createRun, transitionAll, type RunEvent } from '../core/fsm';
 import { reportToMarkdown, type HealthLevel } from '../core/health';
-import {
-  WatchItemSchema,
-  type GeneralSettings,
-  type TriggerKind,
-  type WatchItem,
-} from '../core/settings/schema';
+import type { GeneralSettings, TriggerKind, WatchItem } from '../core/settings/schema';
 import { readShopSettings, writeShopSettings } from '../core/settings/shop';
-import { findAdapter, getAdapter, SHOPS } from '../shops/registry';
+import { getAdapter, SHOPS } from '../shops/registry';
+import { removeItem, saveItem } from './commands';
 import { runCheck } from './health';
 import { abortRun, startRun } from './runtime';
 import { health, items, logBuffer, redactor, runs, settingsRepo, vault } from './services';
@@ -113,28 +109,17 @@ export const debugApi = {
   ) => {
     const at = opts.drop && new Date(opts.drop.at).getTime();
     if (opts.drop && !Number.isFinite(at)) throw new Error('drop.at is not a date');
-    const adapter = findAdapter(url);
-    if (!adapter) throw new Error('no shop adapter for this URL');
-    const u = new URL(url);
-    const ref = adapter.parseProductRef(u);
-    if (!ref) throw new Error('not a product URL');
-    const item = WatchItemSchema.parse({
-      id: crypto.randomUUID(),
-      shopId: adapter.id,
+    return saveItem({
       url,
-      product: ref,
-      label: opts.label ?? adapter.labelFromUrl(u),
       sizes,
-      quantity: opts.quantity ?? 1,
+      label: opts.label,
+      quantity: opts.quantity,
       maxPrice: opts.maxPrice,
       triggers: [
         ...(opts.triggers ?? (opts.drop ? [] : ['restock'])).map((kind) => ({ kind })),
         ...(opts.drop ? [{ ...opts.drop, kind: 'timedDrop', at }] : []),
       ],
-      createdAt: Date.now(),
     });
-    await settingsRepo.update((s) => ({ ...s, watchList: [...s.watchList, item] }));
-    return item;
   },
   items: async () => {
     const { settings } = await settingsRepo.load();
@@ -153,13 +138,7 @@ export const debugApi = {
     );
     return settings.watchList;
   },
-  removeItem: async (id: string) => {
-    const item = await findItem(id);
-    await settingsRepo.update((s) => ({
-      ...s,
-      watchList: s.watchList.filter((i) => i.id !== item.id),
-    }));
-  },
+  removeItem: async (id: string) => removeItem((await findItem(id)).id),
   arm: async (id: string) => arm((await findItem(id)).id),
   pause: async (id: string) => pause((await findItem(id)).id),
   checkNow: async (id: string) => checkNow((await findItem(id)).id),

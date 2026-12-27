@@ -25,7 +25,8 @@ export interface FieldDescriptor {
   /** Dot path inside the shop's settings object, e.g. "delivery.method". */
   path: string;
   label: string;
-  kind: 'text' | 'url' | 'number' | 'boolean' | 'select' | 'list';
+  /** wordMap: one "key: word, word" per line. */
+  kind: 'text' | 'url' | 'number' | 'boolean' | 'select' | 'wordMap';
   help?: string | undefined;
   placeholder?: string | undefined;
   options?: readonly { value: string; label: string }[] | undefined;

@@ -12,9 +12,10 @@ import { debugApi } from './debug';
 import { HEALTH_ALARM, onFingerprint, recoverInterruptedCheck, runCheck } from './health';
 import { notify, onNotificationClicked } from './notifications';
 import { installRouter } from './router';
-import { cvvForRun, handlePageReady, onTabRemoved, watchdog } from './runtime';
-import { init, log, logBuffer, setLogLevel, settingsRepo, vault } from './services';
-import { pollDue, POLL_ALARM, reconcile, WATCHDOG_ALARM } from './watcher';
+import { itemById, removeItem, saveItem, setField } from './commands';
+import { abortRun, cvvForRun, handlePageReady, onTabRemoved, startRun, watchdog } from './runtime';
+import { init, log, logBuffer, runs, setLogLevel, settingsRepo, vault } from './services';
+import { arm, pause, pollDue, POLL_ALARM, reconcile, WATCHDOG_ALARM } from './watcher';
 
 // Content scripts must never read session storage (it holds the decrypted vault).
 // TRUSTED_CONTEXTS is Chrome's default; set explicitly so it can't silently change.
@@ -37,6 +38,34 @@ installRouter(
     'vault.destroy': async () => ({ status: await vault.destroy() }),
     'logs.get': (m) => ({ entries: logBuffer.toArray().slice(-(m.limit ?? 200)) }),
 
+    'settings.set': async (m) => {
+      await setField(m.scope, m.path, m.value);
+      return {};
+    },
+    'items.save': async (m) => ({ id: (await saveItem(m.item)).id }),
+    'items.remove': async (m) => {
+      const run = await runs.byItem(m.id);
+      if (run) await abortRun(run.id, 'watch item was deleted');
+      await removeItem(m.id);
+      return {};
+    },
+    'items.action': async (m) => {
+      const item = await itemById(m.id);
+      if (m.action === 'start') await arm(item.id);
+      else if (m.action === 'stop') {
+        const run = await runs.byItem(item.id);
+        if (run) await abortRun(run.id);
+        await pause(item.id);
+      } else {
+        const r = await startRun(item, { trigger: 'manual' });
+        if (!r.ok) throw new Error(r.error);
+      }
+      return {};
+    },
+    'runs.abort': async (m) => {
+      await abortRun(m.runId);
+      return {};
+    },
     'health.run': (m) => {
       void runCheck(m.shopId, m.level, 'manual').catch(async (e: unknown) => {
         logError('site check')(e);

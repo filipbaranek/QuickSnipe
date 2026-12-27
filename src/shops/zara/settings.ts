@@ -93,8 +93,9 @@ export const ZARA_FIELDS: readonly FieldDescriptor[] = [
   {
     path: 'texts',
     label: 'Text overrides',
-    kind: 'list',
-    help: 'Advanced: extra button words per key, e.g. addToCart.',
+    kind: 'wordMap',
+    placeholder: 'addToCart: Pridať, Kúpiť',
+    help: 'Advanced: extra button words, one "key: word, word" per line.',
   },
 ];
 

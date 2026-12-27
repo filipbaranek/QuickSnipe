@@ -7,11 +7,15 @@
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
-    <header><strong>QuickSnipe</strong> <span id="version" class="muted"></span></header>
-    <main>
-      <p class="muted">Skeleton build: nothing to configure yet.</p>
-      <button id="open-options" type="button">Open options</button>
-    </main>
+    <header class="row spread">
+      <span><strong>QuickSnipe</strong> <span id="version" class="muted"></span></span>
+      <button id="open-options" type="button">Options</button>
+    </header>
+    <p id="mode"></p>
+    <section id="vault" hidden></section>
+    <section id="items" aria-label="Watch list"></section>
+    <section id="add" aria-label="Add current product"></section>
+    <section id="health" aria-label="Site check"></section>
     <script src="popup.js"></script>
   </body>
 </html>

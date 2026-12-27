@@ -2,15 +2,81 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
     <title>QuickSnipe options</title>
     <link rel="stylesheet" href="common.css" />
     <link rel="stylesheet" href="options.css" />
   </head>
   <body>
     <main>
-      <h1>QuickSnipe options</h1>
-      <p class="muted">Skeleton build: settings arrive in the next step.</p>
+      <header class="row spread wrap">
+        <h1>QuickSnipe</h1>
+        <span id="mode"></span>
+      </header>
+      <nav>
+        <a href="#watch-list">Watch list</a>
+        <a href="#site-check">Site check</a>
+        <a href="#general">General</a>
+        <a href="#shops">Shops</a>
+        <a href="#vault">CVV vault</a>
+        <a href="#history">History</a>
+      </nav>
+      <div id="warnings"></div>
+
+      <section id="watch-list">
+        <div class="row spread">
+          <h2>Watch list</h2>
+          <button id="add-item" type="button" class="primary">Add product</button>
+        </div>
+        <div id="items"></div>
+      </section>
+
+      <section id="site-check">
+        <h2>Site check</h2>
+        <div id="health"></div>
+        <details>
+          <summary>What these checks can and cannot tell you</summary>
+          <p>
+            A pass means that QuickSnipe's selectors matched
+            <em>at that moment, on the reference product</em>, while you were logged in.
+          </p>
+          <p>They cannot guarantee that:</p>
+          <ul>
+            <li>other products behave the same,</li>
+            <li>you are still logged in later, or the site hasn't changed since,</li>
+            <li>a drop has no queue, CAPTCHA or bot protection page,</li>
+            <li>
+              the pay click itself, 3-D Secure and the order confirmation work. These are never
+              tested.
+            </li>
+          </ul>
+        </details>
+      </section>
+
+      <section>
+        <h2 id="general">General</h2>
+        <div id="general-form"></div>
+      </section>
+
+      <div id="shops"></div>
+
+      <section id="vault">
+        <h2>CVV vault</h2>
+        <p class="muted">
+          Only needed if the shop asks for the CVV of your saved card. It is encrypted with your
+          master password (AES-GCM, key from PBKDF2) and unlocked once per browser session. The
+          password itself is never stored: if you forget it, delete the vault and create a new one.
+        </p>
+        <div id="vault-body"></div>
+      </section>
+
+      <section id="history">
+        <h2>History</h2>
+        <div id="runs"></div>
+        <div id="log-tools" class="row"></div>
+      </section>
     </main>
+    <dialog id="editor"></dialog>
     <script src="options.js"></script>
   </body>
 </html>

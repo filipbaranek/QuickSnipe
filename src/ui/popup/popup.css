@@ -1,7 +1,24 @@
 body {
-  width: 340px;
+  display: grid;
+  gap: 10px;
+  width: 370px;
   padding: 12px;
 }
-header {
-  margin-bottom: 8px;
+.item {
+  display: grid;
+  gap: 3px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+.item strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#add > button {
+  width: 100%;
+}
+#health {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
 }

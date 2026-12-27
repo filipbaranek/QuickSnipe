@@ -23,6 +23,13 @@ export interface MessageMap {
   'vault.lock': { req: Empty; res: { status: VaultStatus } };
   'vault.destroy': { req: Empty; res: { status: VaultStatus } };
   'logs.get': { req: { limit?: number | undefined }; res: { entries: LogEntry[] } };
+  /** One settings field; scope is "general" or a shop id. */
+  'settings.set': { req: { scope: string; path: string; value?: unknown }; res: Empty };
+  'items.save': { req: { item: ItemInput }; res: { id: string } };
+  'items.remove': { req: { id: string }; res: Empty };
+  /** start = arm, stop = pause (also stops a running purchase), buyNow = run immediately. */
+  'items.action': { req: { id: string; action: 'start' | 'stop' | 'buyNow' }; res: Empty };
+  'runs.abort': { req: { runId: string }; res: Empty };
   /** Starts a site check; progress and result are in storage (health, health.active). */
   'health.run': { req: { shopId: string; level: HealthLevel }; res: { started: true } };
   // from content scripts:
@@ -83,6 +90,18 @@ export interface CaptureResult {
   masked: boolean;
   bytes: number;
   html: string;
+}
+
+/** A watch item as entered in the UI (the background adds id, shop and product, and validates). */
+export interface ItemInput {
+  id?: string | undefined;
+  url: string;
+  label?: string | undefined;
+  sizes: string[];
+  quantity?: number | undefined;
+  maxPrice?: number | undefined;
+  enabled?: boolean | undefined;
+  triggers?: unknown[] | undefined;
 }
 
 export type VaultReply = { ok: true; status: VaultStatus } | { ok: false; error: VaultError };

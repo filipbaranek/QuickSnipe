@@ -2,7 +2,7 @@
 // and dist/ loaded, controlled over the DevTools protocol. Browser: $QS_BROWSER, default
 // brave-browser. All ports are chosen by the OS, so several instances can run side by side.
 import { spawn } from 'node:child_process';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PATHS } from './shop.mjs';
@@ -139,9 +139,62 @@ export async function startBrowser(dir, shopPort) {
       await until(async () => !(await pages()).some((t) => t.id === id)); // closing is async
       return value;
     };
+    /** Opens one of the extension's own pages; confirm() dialogs are accepted. */
+    const openUi = async (path, { width = 900, height = 900 } = {}) => {
+      const id = await open(new URL(path, sw.url).href);
+      const target = await until(async () => (await pages()).find((t) => t.id === id));
+      const tab = await connect(target.webSocketDebuggerUrl);
+      await tab.send('Page.enable');
+      await tab.send('Runtime.enable');
+      tab.ws.addEventListener('message', (m) => {
+        if (JSON.parse(m.data).method === 'Page.javascriptDialogOpening') {
+          void tab.send('Page.handleJavaScriptDialog', { accept: true });
+        }
+      });
+      await tab.send('Emulation.setDeviceMetricsOverride', {
+        width,
+        height,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      const q = JSON.stringify;
+      return {
+        evaluate: tab.evaluate,
+        /** Waits for a visible button with this text (inside `within`) and clicks it. */
+        click: async (text, within = 'body') => {
+          const find = `[...document.querySelectorAll(${q(within)} + ' button')].find((b) => b.textContent.trim() === ${q(text)} && b.offsetParent && !b.disabled)`;
+          if (!(await until(() => tab.evaluate(`!!${find}`), 10_000))) {
+            throw new Error(`${path}: no button "${text}" in ${within}`);
+          }
+          await tab.evaluate(`${find}.click()`);
+        },
+        fill: async (selector, value) => {
+          const el = `document.querySelector(${q(selector)})`;
+          if (!(await until(() => tab.evaluate(`!!${el}`), 10_000))) {
+            throw new Error(`${path}: no ${selector}`);
+          }
+          await tab.evaluate(
+            `(() => { const e = ${el}; if (e.type === 'checkbox') e.checked = ${q(value)}; else e.value = ${q(value)}; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); })()`,
+          );
+        },
+        waitText: (text) =>
+          until(() => tab.evaluate(`document.body.innerText.includes(${q(text)})`), 10_000),
+        /** Saved only if $QS_SHOTS names a directory. */
+        shot: async (name, dark = false) => {
+          if (!process.env.QS_SHOTS) return;
+          await tab.send('Emulation.setEmulatedMedia', {
+            features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }],
+          });
+          const r = await tab.send('Page.captureScreenshot', { captureBeyondViewport: true });
+          writeFileSync(join(process.env.QS_SHOTS, `${name}.png`), r.result.data, 'base64');
+        },
+        exceptions: () => tab.events.filter((e) => e.method === 'Runtime.exceptionThrown'),
+      };
+    };
     return {
       bg,
       open,
+      openUi,
       pages,
       getCart: async () => JSON.parse((await onShop(`localStorage.getItem('qsCart')`)) ?? '[]'),
       setCart: (lines) =>
